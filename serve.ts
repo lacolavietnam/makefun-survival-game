@@ -1,5 +1,6 @@
-// Mosslight Hollow — a tiny static server for game/ (Node 22, standard library
-// only), so the entry can be played locally without a build step:
+// Mosslight Hollow — a tiny static file server for game/ (Node 22, standard
+// library only), so the game can be played and photographed locally with no
+// build step:
 //   node serve.ts [--port 8080]
 // then open http://localhost:8080 in a desktop browser.
 import { createReadStream, statSync } from 'node:fs';
@@ -9,11 +10,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
 const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
+const portAt = args.indexOf('--port');
+const wanted = portAt === -1 ? 8080 : Number(args[portAt + 1]);
+const port = Number.isInteger(wanted) && wanted > 0 && wanted < 65536 ? wanted : 8080;
 
-const MIME = {
+const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -22,14 +23,8 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.ogg': 'audio/ogg',
-  '.avif': 'image/avif',
   '.txt': 'text/plain; charset=utf-8',
 };
 
@@ -58,12 +53,12 @@ createServer((request, response) => {
     return;
   }
   response.writeHead(200, {
-    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'content-length': size,
     'cache-control': 'no-store',
   });
   createReadStream(file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
   console.log(`game/ is on http://localhost:${port}`);
-  console.log(`screenshot scenes: http://localhost:${port}/?shot=day&seed=7 (also gather, night, base)`);
+  console.log(`screenshot scenes: http://localhost:${port}/?shot=cover&seed=7 (also craft, night, base)`);
 });
