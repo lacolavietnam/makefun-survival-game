@@ -60,5 +60,5 @@ createServer((request, response) => {
   createReadStream(file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
   console.log(`game/ is on http://localhost:${port}`);
-  console.log(`screenshot scenes: http://localhost:${port}/?shot=cover&seed=7 (also craft, night, base)`);
+  console.log(`screenshot scenes: http://localhost:${port}/?shot=cover&seed=7 (also quest, night, base)`);
 });
