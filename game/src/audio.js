@@ -1,145 +1,116 @@
-// Mosslight Hollow — sound: every noise is synthesised with WebAudio, no audio files.
-// A soft pluck for gathering, a thud for a hit, a low growl when wolves close in,
-// and a slow two-note drone that drifts through the night.
+// Mosslight Hollow — every sound is a small WebAudio recipe, no audio files:
+// a hatchet's knock, a berry's pop, the pack's growl and the long howl that
+// opens each night. The night drone is two detuned sines faded with the dark.
 export function createAudio() {
-  let context = null;
-  let master = null;
-  let droneNodes = null;
+  let ctx = null;
+  let bus = null;
+  let drone = null;
   let muted = false;
 
-  function ensure() {
-    if (context) {
-      if (context.state === 'suspended') context.resume();
+  function open() {
+    if (ctx) {
+      if (ctx.state === 'suspended') ctx.resume();
       return true;
     }
     try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContext) return false;
-      context = new AudioContext();
-      master = context.createGain();
-      master.gain.value = 0.35;
-      master.connect(context.destination);
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return false;
+      ctx = new Ctor();
+      bus = ctx.createGain();
+      bus.gain.value = 0.32;
+      bus.connect(ctx.destination);
       return true;
     } catch {
       return false;
     }
   }
 
-  /** Call from any user gesture: browsers only allow audio after one. */
+  /** Browsers start audio only after a gesture; the loop calls this on input. */
   function unlock() {
-    ensure();
+    open();
   }
 
-  function tone(freq, duration, type, volume, slideTo) {
-    if (!ensure() || muted) return;
-    const now = context.currentTime;
-    const osc = context.createOscillator();
-    const gain = context.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), now + duration);
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    osc.connect(gain);
-    gain.connect(master);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
+  function tone(freq, seconds, wave, volume, glideTo, delay = 0) {
+    if (!open() || muted) return;
+    const start = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freq, start);
+    if (glideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(24, glideTo), start + seconds);
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    osc.connect(gain).connect(bus);
+    osc.start(start);
+    osc.stop(start + seconds + 0.03);
   }
 
-  function noise(duration, volume, lowpass) {
-    if (!ensure() || muted) return;
-    const now = context.currentTime;
-    const length = Math.floor(context.sampleRate * duration);
-    const buffer = context.createBuffer(1, length, context.sampleRate);
+  function noiseBurst(seconds, volume, cutoff, delay = 0) {
+    if (!open() || muted) return;
+    const start = ctx.currentTime + delay;
+    const frames = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    const source = context.createBufferSource();
+    for (let i = 0; i < frames; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / frames);
+    const source = ctx.createBufferSource();
     source.buffer = buffer;
-    const filter = context.createBiquadFilter();
+    const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = lowpass;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(master);
-    source.start(now);
+    filter.frequency.value = cutoff;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    source.connect(filter).connect(gain).connect(bus);
+    source.start(start);
   }
 
-  function pluck() {
-    tone(520, 0.12, 'triangle', 0.25, 780);
-  }
+  const sounds = {
+    chop() { noiseBurst(0.08, 0.3, 850); tone(150, 0.07, 'square', 0.1, 80); },
+    crack() { noiseBurst(0.1, 0.32, 1400); tone(240, 0.06, 'square', 0.08, 120); },
+    pluck() { tone(540, 0.11, 'triangle', 0.22, 810); },
+    swing() { noiseBurst(0.13, 0.13, 1700); },
+    hit() { noiseBurst(0.11, 0.34, 650); tone(105, 0.13, 'sawtooth', 0.15, 55); },
+    hurt() { tone(210, 0.22, 'sawtooth', 0.18, 105); },
+    eat() { tone(590, 0.09, 'sine', 0.18, 880); tone(740, 0.1, 'sine', 0.14, 990, 0.07); },
+    cook() { tone(392, 0.12, 'triangle', 0.16); tone(523, 0.16, 'triangle', 0.16, null, 0.1); },
+    build() { tone(330, 0.1, 'triangle', 0.2); tone(440, 0.12, 'triangle', 0.2, null, 0.09); tone(587, 0.2, 'triangle', 0.18, null, 0.18); },
+    growl() { tone(68, 0.65, 'sawtooth', 0.13, 46); noiseBurst(0.55, 0.07, 280); },
+    howl() { tone(392, 1.1, 'sine', 0.12, 587); tone(415, 1.2, 'sine', 0.07, 622, 0.12); },
+    daybreak() { tone(392, 0.3, 'sine', 0.16); tone(523, 0.34, 'sine', 0.16, null, 0.15); tone(659, 0.5, 'sine', 0.14, null, 0.3); },
+    victory() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.42, 'triangle', 0.16, null, i * 0.14)); },
+    caught() { tone(880, 0.1, 'triangle', 0.16, 660); },
+  };
 
-  function chop() {
-    noise(0.09, 0.3, 900);
-    tone(160, 0.08, 'square', 0.12, 90);
-  }
-
-  function hit() {
-    noise(0.12, 0.35, 700);
-    tone(110, 0.14, 'sawtooth', 0.16, 60);
-  }
-
-  /** The whoosh of a swing that meets only air. */
-  function whoosh() {
-    noise(0.14, 0.14, 1600);
-  }
-
-  function hurt() {
-    tone(220, 0.25, 'sawtooth', 0.2, 110);
-  }
-
-  function build() {
-    tone(330, 0.1, 'triangle', 0.22);
-    setTimeout(() => tone(440, 0.14, 'triangle', 0.22), 90);
-    setTimeout(() => tone(550, 0.18, 'triangle', 0.2), 180);
-  }
-
-  function eat() {
-    tone(600, 0.08, 'sine', 0.2, 900);
-  }
-
-  function growl() {
-    tone(70, 0.7, 'sawtooth', 0.14, 48);
-    noise(0.6, 0.08, 300);
-  }
-
-  function daybreak() {
-    tone(392, 0.3, 'sine', 0.18);
-    setTimeout(() => tone(523, 0.4, 'sine', 0.18), 160);
-  }
-
-  /** The night drone: two detuned sines, started once, faded with the dark. */
-  function setDrone(level) {
-    if (!ensure() || muted) {
-      if (droneNodes) droneNodes.gain.gain.value = 0;
+  /** The night drone: started once, its gain follows how deep the dark is. */
+  function setDrone(depth) {
+    if (!open() || muted) {
+      if (drone) drone.gain.gain.value = 0;
       return;
     }
-    if (!droneNodes) {
-      const gain = context.createGain();
+    if (!drone) {
+      const gain = ctx.createGain();
       gain.gain.value = 0;
-      gain.connect(master);
-      const oscA = context.createOscillator();
-      oscA.type = 'sine';
-      oscA.frequency.value = 55;
-      const oscB = context.createOscillator();
-      oscB.type = 'sine';
-      oscB.frequency.value = 55.7;
-      oscA.connect(gain);
-      oscB.connect(gain);
-      oscA.start();
-      oscB.start();
-      droneNodes = { gain, oscA, oscB };
+      gain.connect(bus);
+      const low = ctx.createOscillator();
+      low.type = 'sine';
+      low.frequency.value = 54;
+      const high = ctx.createOscillator();
+      high.type = 'sine';
+      high.frequency.value = 54.6;
+      low.connect(gain);
+      high.connect(gain);
+      low.start();
+      high.start();
+      drone = { gain };
     }
-    droneNodes.gain.gain.setTargetAtTime(level * 0.12, context.currentTime, 1.5);
+    drone.gain.gain.setTargetAtTime(depth * 0.11, ctx.currentTime, 1.4);
   }
 
   function toggleMute() {
     muted = !muted;
-    if (master) master.gain.value = muted ? 0 : 0.35;
+    if (bus) bus.gain.value = muted ? 0 : 0.32;
     return muted;
   }
 
-  return { unlock, pluck, chop, hit, whoosh, hurt, build, eat, growl, daybreak, setDrone, toggleMute };
+  return { unlock, setDrone, toggleMute, ...sounds };
 }

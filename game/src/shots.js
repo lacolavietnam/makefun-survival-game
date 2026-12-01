@@ -1,138 +1,163 @@
-// Mosslight Hollow — the screenshot scenes behind ?shot=day|gather|night|base.
-// Each one plays the real rules forward from a fresh seeded world, then arranges the
-// state (time of day, inventory, built structures, wolves) so the frame is what a
-// real game looks like at that moment. The same seed always gives the same frame.
-import { STEP } from './config.js';
-import { SCREEN_PLAY } from './render.js';
+// Mosslight Hollow — the four staged scenes behind ?shot=cover|craft|night|base.
+// Each starts from a fresh seeded world, plays the real rules forward a few
+// seconds so the hollow settles, then arranges the honest furniture of that
+// moment (a stocked pack, a raised base, a circling pack) the way real play
+// leaves it. Same seed, same frame, every time.
+import { CLEARING, STEP } from './config.js';
+import { createRandom } from './random.js';
+import { burst } from './effects.js';
+import { SCREEN_PLAY } from './hud.js';
 
-/** Walk the world forward for `seconds`, steering toward the nearest gather node. */
-function playForward(world, seconds) {
+const stageRandom = createRandom(20261201);
+
+/** Let the world breathe for a few seconds with nobody steering. */
+function settle(world, seconds) {
   const steps = Math.floor(seconds / STEP);
-  for (let i = 0; i < steps; i += 1) {
-    const state = world.state;
-    const p = state.player;
-    let mx = 0;
-    let my = 0;
-    let gather = false;
-    const node = world.nearestNode();
-    if (node) {
-      const dx = node.x - p.x;
-      const dy = node.y - p.y;
-      const d = Math.hypot(dx, dy);
-      if (d > 60) {
-        mx = dx / d;
-        my = dy / d;
-      } else {
-        gather = true;
-      }
+  for (let i = 0; i < steps; i += 1) world.step(STEP, {}, true);
+}
+
+/** Stand a structure of the world's own shape at a spot. */
+function place(world, type, x, y, extra = {}) {
+  world.state.structures.push({
+    type, x, y,
+    lit: type === 'campfire' || type === 'torch',
+    flicker: stageRandom() * Math.PI * 2,
+    armed: type === 'snare',
+    hasMeat: false,
+    ...extra,
+  });
+}
+
+/** The camp a careful traveller has by dusk: fire, torch, fence, shelter. */
+function raiseCamp(world, cx, cy) {
+  place(world, 'campfire', cx + 84, cy + 38);
+  place(world, 'torch', cx - 118, cy - 42);
+  place(world, 'fence', cx + 6, cy + 118);
+  place(world, 'fence', cx + 66, cy + 110);
+  place(world, 'shelter', cx - 84, cy + 104);
+  place(world, 'snare', cx + 168, cy - 66);
+}
+
+/** A wolf of the world's own shape, standing where the scene needs it. */
+function placeWolf(world, x, y, kind = 'wolf') {
+  world.state.wolves.push({
+    kind, x, y,
+    hp: kind === 'alpha' ? 95 : 30,
+    maxHp: kind === 'alpha' ? 95 : 30,
+    radius: kind === 'alpha' ? 23 : 15,
+    state: 'circle', biteTimer: 0, flee: 0, dead: false,
+    phase: stageRandom() * Math.PI * 2, prevX: x, prevY: y,
+  });
+}
+
+function placeRabbit(world, x, y) {
+  world.state.rabbits.push({
+    x, y, hp: 10, dead: false, dir: 0.6, turnTimer: 2,
+    phase: stageRandom() * Math.PI * 2, prevX: x, prevY: y,
+  });
+}
+
+/** Walk the traveller to a pine near the clearing and set them mid-chop. */
+function midChop(world) {
+  const p = world.state.player;
+  let pine = null;
+  let best = Infinity;
+  for (const node of world.state.nodes) {
+    if (node.type !== 'pine' || !node.active) continue;
+    const d = Math.hypot(node.x - CLEARING.x, node.y - CLEARING.y);
+    if (d < best) {
+      best = d;
+      pine = node;
     }
-    world.step(STEP, { mx, my, gather }, true);
   }
-}
-
-/** Put a campfire, a torch and a shelter around the player, as a settled base. */
-function raiseBase(world) {
-  const p = world.state.player;
-  world.state.structures.push(
-    { type: 'campfire', x: p.x + 90, y: p.y + 40, lit: true, flicker: 0.4 },
-    { type: 'torch', x: p.x - 110, y: p.y - 30, lit: true, flicker: 1.7 },
-    { type: 'shelter', x: p.x - 60, y: p.y + 120, lit: true, flicker: 2.9 },
-  );
-  world.state.stats.built = 3;
-}
-
-/** Wolves circling just outside the firelight, as they do at night. */
-function summonWolves(world, count) {
-  const p = world.state.player;
-  for (let i = 0; i < count; i += 1) {
-    const angle = (i / count) * Math.PI * 2 + 0.5;
-    world.state.wolves.push({
-      x: p.x + Math.cos(angle) * 330,
-      y: p.y + Math.sin(angle) * 300,
-      hp: 30,
-      state: 'chase',
-      cooldown: 0,
-      flee: 0,
-      dead: false,
-      phase: i * 1.3,
-    });
-  }
+  if (!pine) return;
+  pine.hits = 2; // one good swing already in it
+  p.x = pine.x - 54;
+  p.y = pine.y + 16;
+  p.facing = 1;
+  p.swing = 0.22;
+  p.swingAngle = Math.atan2(pine.y - p.y, pine.x - p.x);
+  p.workTarget = pine;
+  p.workProgress = 0.4;
+  burst(world.state.effects, stageRandom, pine.x, pine.y - 16, '#a97c50', 12, 85);
 }
 
 /**
- * Set `world` to the named scene and return the screen to draw over it.
- * day: midday, a stocked traveller beside a lit campfire.
- * gather: the traveller mid-swing on a pine, wood chips in the air.
- * night: deep night, wolves at the edge of the firelight.
- * base: dawn over a built camp — fire, torch and shelter.
+ * Set `world` to the named scene; returns what the HUD needs to draw over it.
+ * cover: morning, mid-chop, camp raised, a wolf watching from the trees.
+ * craft: dusk, the build menu open over a stocked pack and a lit fire.
+ * night: the third night — the pack and the Ashmane at the firelight's edge.
+ * base: dawn of day 4, a fenced camp, three night-pips filled.
  */
 export function stageShot(name, world) {
   world.reset();
-  if (name === 'gather') {
-    playForward(world, 6);
-    const p = world.state.player;
-    // Stand the traveller right beside a pine, mid-swing, so the frame shows the
-    // gather verb itself: the tree, the arc and the flying chips.
-    let tree = null;
-    let bestDist = Infinity;
-    for (const node of world.state.nodes) {
-      if (node.type !== 'tree' || !node.active) continue;
-      const d = Math.hypot(node.x - p.x, node.y - p.y);
-      if (d < bestDist) {
-        bestDist = d;
-        tree = node;
-      }
-    }
-    if (tree) {
-      p.x = tree.x - 52;
-      p.y = tree.y + 14;
-      p.swing = 0.22;
-      p.swingAngle = Math.atan2(tree.y - p.y, tree.x - p.x);
-      p.facing = 1;
-      p.gatherTarget = tree;
-      world.burst(tree.x, tree.y - 14, '#e8d9a0', 12, 80);
-    }
-    world.state.inventory = { wood: 6, stone: 4, berry: 3 };
-    world.state.timeOfDay = 0.22;
-    return { screen: SCREEN_PLAY, best: 0 };
+  const p = world.state.player;
+  if (name === 'craft') {
+    settle(world, 4);
+    p.x = CLEARING.x - 30;
+    p.y = CLEARING.y + 6;
+    raiseCamp(world, CLEARING.x, CLEARING.y);
+    world.state.inventory = { wood: 14, stone: 11, berry: 5, fiber: 6, mushroom: 3, meat: 1, stew: 1 };
+    p.hasSpear = true;
+    world.state.timeOfDay = 0.6;
+    world.state.stats.built = 5;
+    return { screen: SCREEN_PLAY, best: 0, buildMenuOpen: true };
   }
   if (name === 'night') {
-    playForward(world, 12);
-    world.state.inventory = { wood: 9, stone: 6, berry: 4 };
-    world.state.player.hasSpear = true;
-    raiseBase(world);
-    world.state.timeOfDay = 0.78;
-    summonWolves(world, 3);
-    return { screen: SCREEN_PLAY, best: 0 };
+    settle(world, 5);
+    p.x = CLEARING.x + 6;
+    p.y = CLEARING.y + 16;
+    raiseCamp(world, CLEARING.x, CLEARING.y);
+    p.hasSpear = true;
+    p.hasAxe = true;
+    world.state.inventory = { wood: 7, stone: 5, berry: 3, fiber: 2, mushroom: 2, meat: 1, stew: 1 };
+    world.state.day = 3;
+    world.state.stats.nightsSurvived = 2;
+    world.state.stats.gathered = 11;
+    world.state.stats.built = 6;
+    world.state.timeOfDay = 0.8;
+    const fx = CLEARING.x + 84;
+    const fy = CLEARING.y + 38;
+    placeWolf(world, fx + 250, fy - 60);
+    placeWolf(world, fx - 268, fy + 88);
+    placeWolf(world, fx + 40, fy + 262);
+    placeWolf(world, fx - 190, fy - 205, 'alpha');
+    return { screen: SCREEN_PLAY, best: 2, buildMenuOpen: false };
   }
   if (name === 'base') {
-    playForward(world, 20);
-    world.state.inventory = { wood: 12, stone: 8, berry: 5 };
-    world.state.player.hasSpear = true;
-    raiseBase(world);
-    world.state.timeOfDay = 0.03;
-    world.state.day = 2;
-    world.state.stats.daysSurvived = 1;
-    world.state.stats.gathered = 9;
-    return { screen: SCREEN_PLAY, best: 1 };
+    settle(world, 6);
+    p.x = CLEARING.x - 16;
+    p.y = CLEARING.y + 10;
+    raiseCamp(world, CLEARING.x, CLEARING.y);
+    place(world, 'torch', CLEARING.x + 176, CLEARING.y + 66);
+    place(world, 'fence', CLEARING.x - 52, CLEARING.y + 122);
+    for (const s of world.state.structures) if (s.type === 'snare') s.hasMeat = true;
+    p.hasSpear = true;
+    p.hasAxe = true;
+    world.state.inventory = { wood: 11, stone: 8, berry: 4, fiber: 5, mushroom: 3, meat: 2, stew: 2 };
+    world.state.day = 4;
+    world.state.stats.nightsSurvived = 3;
+    world.state.stats.gathered = 16;
+    world.state.stats.built = 8;
+    world.state.stats.cooked = 3;
+    world.state.stats.snared = 1;
+    world.state.timeOfDay = 0.04;
+    placeRabbit(world, CLEARING.x - 190, CLEARING.y - 90);
+    placeRabbit(world, CLEARING.x + 230, CLEARING.y + 150);
+    return { screen: SCREEN_PLAY, best: 3, buildMenuOpen: false };
   }
-  // day (the cover): a bright morning, fire lit, pack full, threat visible far off.
-  playForward(world, 9);
-  world.state.inventory = { wood: 8, stone: 5, berry: 4 };
-  world.state.player.hasSpear = true;
-  raiseBase(world);
-  world.state.timeOfDay = 0.18;
-  world.state.stats.gathered = 6;
-  summonWolves(world, 1);
-  world.state.wolves[0].x = world.state.player.x + 420;
-  world.state.wolves[0].y = world.state.player.y - 180;
-  // Mid-swing on the nearest pine, so the cover shows the gather verb in action.
-  const coverNode = world.nearestNode();
-  if (coverNode) {
-    const p = world.state.player;
-    p.swing = 0.22;
-    p.swingAngle = Math.atan2(coverNode.y - p.y, coverNode.x - p.x);
-    world.burst(coverNode.x, coverNode.y - 14, '#e8d9a0', 8, 60);
-  }
-  return { screen: SCREEN_PLAY, best: 0 };
+  // cover (the default): the whole game in one morning frame — the camp is
+  // raised around the traveller's pine, so one frame holds work, home and wolf.
+  settle(world, 3);
+  midChop(world);
+  raiseCamp(world, p.x, p.y);
+  world.state.inventory = { wood: 8, stone: 6, berry: 4, fiber: 3, mushroom: 2, meat: 1, stew: 1 };
+  p.hasSpear = true;
+  world.state.stats.gathered = 5;
+  world.state.stats.built = 5;
+  world.state.timeOfDay = 0.17;
+  placeWolf(world, p.x + 430, p.y - 190);
+  placeRabbit(world, p.x - 210, p.y + 120);
+  placeRabbit(world, p.x + 150, p.y + 190);
+  return { screen: SCREEN_PLAY, best: 0, buildMenuOpen: false };
 }

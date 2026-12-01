@@ -1,38 +1,42 @@
-// Mosslight Hollow — a small seeded generator (mulberry32) so the world, the
-// screenshot scenes and the grader's re-runs all see the same hollow.
+// Mosslight Hollow — the seeded dice. One mulberry32 stream per world, so a
+// seed always grows the same hollow: the layout, the weather and the staged
+// screenshot scenes never disagree about what is where.
 export function createRandom(seed) {
-  let value = seed >>> 0;
-  if (value === 0) value = 0x9e3779b9;
-  return function next() {
-    value |= 0;
-    value = (value + 0x6d2b79f5) | 0;
-    let t = Math.imul(value ^ (value >>> 15), 1 | value);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  let state = seed >>> 0;
+  if (state === 0) state = 0x85ebca6b;
+  return function nextRandom() {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** An integer in [min, max] from the seeded stream. */
-export function randomInt(random, min, max) {
-  return min + Math.floor(random() * (max - min + 1));
+/** Roll a whole number between low and high, both included. */
+export function randomRangeInt(random, low, high) {
+  return low + Math.floor(random() * (high - low + 1));
 }
 
-/** Pick one entry of `items` with the seeded stream. */
-export function randomPick(random, items) {
-  return items[Math.floor(random() * items.length)];
+/** Roll a float in [low, high). */
+export function randomRange(random, low, high) {
+  return low + random() * (high - low);
 }
 
-/** A float in [min, max) from the seeded stream. */
-export function randomFloat(random, min, max) {
-  return min + random() * (max - min);
+/** True with the given probability (0..1). */
+export function randomChance(random, probability) {
+  return random() < probability;
 }
 
-/** Turn a short string (a word, a name) into a seed the generator can use. */
-export function seedFromString(text) {
-  let seed = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    seed ^= text.charCodeAt(i);
-    seed = Math.imul(seed, 16777619);
-  }
-  return seed >>> 0;
+/** One element of a list, chosen by the stream. */
+export function randomChoice(random, list) {
+  return list[Math.floor(random() * list.length)];
+}
+
+/** A stable 0..1 hash of a tile coordinate, for decoration that never moves. */
+export function tileHash(tx, ty) {
+  let h = (tx * 0x27d4eb2d) ^ (ty * 0x165667b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h ^= h >>> 13;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }

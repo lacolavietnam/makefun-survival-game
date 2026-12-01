@@ -1,14 +1,19 @@
-// Mosslight Hollow — the world: its seeded layout (trees, rocks, berry bushes, the
-// clearing where the player wakes), the survival rules that run every tick, and the
-// gather / build / eat verbs the player uses on it. Wolves live in threats.js and
-// are driven from here.
+// Mosslight Hollow — the world itself: the seeded layout of pines, boulders,
+// berry bushes, flax and glowcaps across five grounds; the day dial and the
+// weather; and the rules that run every tick — work, strike, build, cook,
+// eat, hunger, mending, and the long count of nights to endure.
 import {
-  BUILD, CAMPFIRE_LIGHT, DAY_LENGTH, GATHER, PLAYER, TORCH_LIGHT,
-  WORLD_HEIGHT, WORLD_WIDTH, WOLF,
+  CLEARING, DAY_SECONDS, DAWN_AT, DUSK_AT, FOODS, LIGHT_RADIUS, NIGHT_AT,
+  NIGHTS_TO_WIN, NODE_RESPAWN_SECONDS, NODE_YIELD, PLAYER, STEW_COST,
+  WEATHER, WORLD_HEIGHT, WORLD_WIDTH, WOLF,
 } from './config.js';
-import { randomInt } from './random.js';
-import { updateWolves } from './threats.js';
+import { biomeAt, isWater, NODE_DENSITY } from './biomes.js';
+import { buildEntry, canAfford, payCost, alreadyCarries } from './crafting.js';
 import { createPlayer, movePlayer } from './player.js';
+import { createEffects, burst, ember, floater, addShake, updateEffects } from './effects.js';
+import {
+  createAmbient, directSpawns, distanceBetween, tendRabbits, updateAmbient, updateWolves,
+} from './creatures.js';
 
 export const EVENT_OVER = 1;
 export const EVENT_GATHER = 2;
@@ -17,136 +22,144 @@ export const EVENT_HIT = 8;
 export const EVENT_WOLF_DOWN = 16;
 export const EVENT_DAY = 32;
 export const EVENT_SWING = 64;
+export const EVENT_BITE = 128;
+export const EVENT_COOK = 256;
+export const EVENT_HOWL = 512;
+export const EVENT_WIN = 1024;
+export const EVENT_SNARE = 2048;
+export const EVENT_EAT = 4096;
 
-const NODE_TYPES = ['tree', 'rock', 'bush'];
-const NODE_COUNT = { tree: 26, rock: 16, bush: 14 };
-
-/** Distance between two points. */
-export function distance(ax, ay, bx, by) {
-  return Math.hypot(ax - bx, ay - by);
-}
-
-/** Is it night right now (wolves out, firelight matters)? */
 export function isNight(state) {
-  return state.timeOfDay >= 0.66;
+  return state.timeOfDay >= NIGHT_AT;
 }
 
-/** Is it dusk (the warning before night)? */
 export function isDusk(state) {
-  return state.timeOfDay >= 0.55 && state.timeOfDay < 0.66;
+  return state.timeOfDay >= DUSK_AT && state.timeOfDay < NIGHT_AT;
 }
 
-/** 0..1 daylight factor: 1 at noon, 0 in deep night. */
-export function daylight(state) {
+/** 0..1 daylight: full in the morning, gone in deep night, back before dawn. */
+export function daylightFactor(state) {
   const t = state.timeOfDay;
-  if (t < 0.55) return 1 - 0.25 * (t / 0.55);
-  if (t < 0.66) return 0.75 - (0.75 * (t - 0.55)) / 0.11;
-  if (t < 0.92) return 0;
-  return ((t - 0.92) / 0.08) * 0.75;
+  if (t < DUSK_AT) return 1 - 0.22 * (t / DUSK_AT);
+  if (t < NIGHT_AT) return 0.78 - 0.78 * ((t - DUSK_AT) / (NIGHT_AT - DUSK_AT));
+  if (t < DAWN_AT) return 0;
+  return ((t - DAWN_AT) / (1 - DAWN_AT)) * 0.8;
 }
 
+/** The light radius covering a point from lit structures, or 0 in the dark. */
+export function lightRadiusAt(state, x, y) {
+  let best = 0;
+  for (const s of state.structures) {
+    if (!s.lit) continue;
+    const radius = LIGHT_RADIUS[s.type] ?? 0;
+    if (radius > 0 && distanceBetween(x, y, s.x, s.y) < radius) best = Math.max(best, radius);
+  }
+  return best;
+}
+
+export function playerNearFire(state) {
+  const p = state.player;
+  return state.structures.some(
+    (s) => s.lit && (LIGHT_RADIUS[s.type] ?? 0) > 0 && distanceBetween(p.x, p.y, s.x, s.y) < (LIGHT_RADIUS[s.type] ?? 0) * 0.62,
+  );
+}
+
+const NODE_TARGET = { pine: 42, rock: 24, bush: 18, flax: 16, shroom: 15 };
+
+/**
+ * Grow the hollow: scatter each node kind where its biome density says it
+ * thrives, clear of the waking clearing, out of the pond, and not on top of
+ * a neighbour.
+ */
 function scatterNodes(random, state) {
   state.nodes = [];
-  for (const type of NODE_TYPES) {
-    for (let i = 0; i < NODE_COUNT[type]; i += 1) {
-      const margin = 90;
-      const x = margin + random() * (WORLD_WIDTH - margin * 2);
-      const y = margin + random() * (WORLD_HEIGHT - margin * 2);
-      // Keep the waking clearing open so the first campfire has room.
-      if (distance(x, y, WORLD_WIDTH / 2, WORLD_HEIGHT / 2) < 190) continue;
-      const maxHits = type === 'bush' ? GATHER.bushHits : type === 'tree' ? GATHER.treeHits : GATHER.rockHits;
-      state.nodes.push({ type, x, y, hits: maxHits, maxHits, active: true, respawn: 0, sway: random() * Math.PI * 2 });
+  for (const [type, target] of Object.entries(NODE_TARGET)) {
+    let placed = 0;
+    let guard = 0;
+    while (placed < target && guard < target * 60) {
+      guard += 1;
+      const x = 80 + random() * (WORLD_WIDTH - 160);
+      const y = 80 + random() * (WORLD_HEIGHT - 160);
+      if (distanceBetween(x, y, CLEARING.x, CLEARING.y) < CLEARING.radius) continue;
+      if (isWater(x, y)) continue;
+      const weight = NODE_DENSITY[type][biomeAt(x, y)] ?? 0.5;
+      if (random() > weight / 2.4) continue;
+      if (state.nodes.some((n) => distanceBetween(x, y, n.x, n.y) < 52)) continue;
+      const spec = NODE_YIELD[type];
+      state.nodes.push({
+        type, x, y,
+        hits: spec.hits, maxHits: spec.hits,
+        active: true, respawn: 0,
+        sway: random() * Math.PI * 2,
+        scale: 0.85 + random() * 0.4,
+      });
+      placed += 1;
     }
   }
 }
 
-function scatterFireflies(random, state) {
-  state.fireflies = [];
-  for (let i = 0; i < 26; i += 1) {
-    state.fireflies.push({
-      x: random() * WORLD_WIDTH,
-      y: random() * WORLD_HEIGHT,
-      phase: random() * Math.PI * 2,
-      speed: 0.4 + random() * 0.8,
-    });
-  }
-}
-
 export function createWorld(random) {
+  const effects = createEffects();
   const state = {
     time: 0,
     day: 1,
-    timeOfDay: 0.06,
+    timeOfDay: 0.05,
     player: null,
-    inventory: { wood: 0, stone: 0, berry: 0 },
+    inventory: { wood: 0, stone: 0, berry: 0, fiber: 0, mushroom: 0, meat: 0, stew: 0 },
     structures: [],
     nodes: [],
     wolves: [],
-    particles: [],
+    rabbits: [],
+    ambient: null,
+    effects,
     messages: [],
-    fireflies: [],
     rain: 0,
-    rainTimer: 0,
-    spawnTimer: 0,
-    stats: { gathered: 0, built: 0, wolvesDown: 0, daysSurvived: 0 },
+    weatherTimer: 16,
+    spawnTimer: 3,
+    rabbitTimer: 0,
+    stats: { gathered: 0, built: 0, cooked: 0, wolvesDown: 0, snared: 0, nightsSurvived: 0 },
     over: false,
     won: false,
   };
 
-  function resetPlayer() {
-    state.player = createPlayer(WORLD_WIDTH / 2, WORLD_HEIGHT / 2);
+  function addMessage(text, life = 3.6) {
+    state.messages.push({ text, life });
+    if (state.messages.length > 3) state.messages.shift();
   }
 
   function reset() {
     state.time = 0;
     state.day = 1;
-    state.timeOfDay = 0.06;
-    state.inventory = { wood: 0, stone: 0, berry: 0 };
+    state.timeOfDay = 0.05;
+    state.inventory = { wood: 0, stone: 0, berry: 0, fiber: 0, mushroom: 0, meat: 0, stew: 0 };
     state.structures = [];
     state.wolves = [];
-    state.particles = [];
+    state.rabbits = [];
     state.messages = [];
     state.rain = 0;
-    state.rainTimer = 0;
-    state.spawnTimer = 0;
-    state.stats = { gathered: 0, built: 0, wolvesDown: 0, daysSurvived: 0 };
+    state.weatherTimer = 16;
+    state.spawnTimer = 3;
+    state.rabbitTimer = 0;
+    state.stats = { gathered: 0, built: 0, cooked: 0, wolvesDown: 0, snared: 0, nightsSurvived: 0 };
     state.over = false;
     state.won = false;
-    resetPlayer();
+    state.player = createPlayer();
+    state.ambient = createAmbient(random);
+    effects.particles = [];
+    effects.floaters = [];
+    effects.shake = 0;
     scatterNodes(random, state);
-    scatterFireflies(random, state);
-    addMessage('Day 1 — gather wood and stone before dark.');
+    addMessage('Day 1 — gather wood and stone before dark. Endure 7 nights.');
   }
 
-  function addMessage(text) {
-    state.messages.push({ text, life: 4 });
-    if (state.messages.length > 3) state.messages.shift();
-  }
-
-  function burst(x, y, color, count, speed) {
-    for (let i = 0; i < count; i += 1) {
-      const angle = random() * Math.PI * 2;
-      const v = speed * (0.4 + random() * 0.8);
-      state.particles.push({
-        x, y,
-        vx: Math.cos(angle) * v,
-        vy: Math.sin(angle) * v - 30,
-        life: 0.5 + random() * 0.4,
-        maxLife: 0.9,
-        color,
-        size: 2 + random() * 3,
-      });
-    }
-  }
-
-  /** The nearest active gather node inside reach, or null. */
+  /** The nearest workable node inside reach, or null. */
   function nearestNode() {
     const p = state.player;
     let best = null;
-    let bestDist = PLAYER.gatherRange;
+    let bestDist = PLAYER.reach;
     for (const node of state.nodes) {
       if (!node.active) continue;
-      const d = distance(p.x, p.y, node.x, node.y);
+      const d = distanceBetween(p.x, p.y, node.x, node.y);
       if (d < bestDist) {
         bestDist = d;
         best = node;
@@ -156,204 +169,248 @@ export function createWorld(random) {
   }
 
   function yieldNode(node) {
-    const inv = state.inventory;
-    if (node.type === 'tree') {
-      inv.wood += GATHER.woodPerTree;
-      burst(node.x, node.y - 20, '#8a6b3f', 12, 90);
-      addMessage(`+${GATHER.woodPerTree} wood`);
-    } else if (node.type === 'rock') {
-      inv.stone += GATHER.stonePerRock;
-      burst(node.x, node.y - 10, '#9aa0a8', 12, 90);
-      addMessage(`+${GATHER.stonePerRock} stone`);
-    } else {
-      inv.berry += GATHER.berriesPerBush;
-      burst(node.x, node.y - 8, '#d94f6b', 10, 70);
-      addMessage(`+${GATHER.berriesPerBush} mossberries — press Q to eat`);
-    }
+    const spec = NODE_YIELD[node.type];
+    state.inventory[spec.gives] += spec.amount;
     state.stats.gathered += 1;
+    burst(effects, random, node.x, node.y - 16, spec.tint, 13, 95);
+    floater(effects, node.x, node.y - 44, `+${spec.amount} ${spec.gives}`, '#ffe9b0');
+    if (node.type === 'bush') addMessage('Mossberries — press Q to eat, or cook them into stew (F at a fire)');
+    if (node.type === 'shroom') addMessage('Glowcaps — eat for health, or cook with a berry into stew');
     node.active = false;
-    node.respawn = GATHER.nodeRespawn;
+    node.respawn = NODE_RESPAWN_SECONDS;
+    node.hits = node.maxHits;
   }
 
-  function tryGather(dt) {
+  function tryWork(dt) {
     const p = state.player;
-    p.gatherCooldown = Math.max(0, p.gatherCooldown - dt);
     const node = nearestNode();
-    p.gatherTarget = node;
-    if (!node || p.gatherCooldown > 0) return 0;
-    p.gatherCooldown = 0.28;
+    p.workTarget = node;
+    if (!node) {
+      p.workProgress = 0;
+      return 0;
+    }
+    p.workProgress = 1 - node.hits / node.maxHits;
+    if (p.workCooldown > 0) return 0;
+    p.workCooldown = PLAYER.workCooldown;
     p.facing = node.x >= p.x ? 1 : -1;
-    p.swing = PLAYER.swingTime;
+    p.swing = PLAYER.swingSeconds;
     p.swingAngle = Math.atan2(node.y - p.y, node.x - p.x);
-    node.hits -= 1;
-    burst(node.x, node.y - 14, '#e8d9a0', 5, 60);
+    node.hits -= p.hasAxe ? 2 : 1;
+    burst(effects, random, node.x, node.y - 14, '#e8d9a0', 5, 62);
     if (node.hits <= 0) yieldNode(node);
     return EVENT_GATHER;
   }
 
-  function tryAttack(targetX, targetY) {
+  function tryStrike(targetX, targetY) {
     const p = state.player;
-    if (p.attackCooldown > 0) return 0;
-    p.attackCooldown = PLAYER.attackCooldown;
-    p.swing = PLAYER.swingTime;
+    if (p.strikeCooldown > 0) return 0;
+    p.strikeCooldown = PLAYER.strikeCooldown;
+    p.swing = PLAYER.swingSeconds;
     p.swingAngle = Math.atan2(targetY - p.y, targetX - p.x);
     p.facing = targetX >= p.x ? 1 : -1;
-    const range = state.player.hasSpear ? PLAYER.attackRange + 34 : PLAYER.attackRange;
-    const damage = state.player.hasSpear ? 20 : 10;
+    const range = (p.hasSpear ? PLAYER.strikeRange + 36 : PLAYER.strikeRange);
+    const damage = p.hasSpear ? 20 : 10;
     let events = EVENT_SWING;
-    for (const wolf of state.wolves) {
-      const d = distance(p.x, p.y, wolf.x, wolf.y);
-      if (d > range + WOLF.radius) continue;
-      const angleTo = Math.atan2(wolf.y - p.y, wolf.x - p.x);
+    const inArc = (c) => {
+      const d = distanceBetween(p.x, p.y, c.x, c.y);
+      if (d > range + (c.radius ?? 12)) return false;
+      const angleTo = Math.atan2(c.y - p.y, c.x - p.x);
       let diff = Math.abs(angleTo - p.swingAngle);
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
-      if (diff > PLAYER.attackArc) continue;
+      return diff <= PLAYER.strikeArc;
+    };
+    for (const wolf of state.wolves) {
+      if (wolf.dead || !inArc(wolf)) continue;
       wolf.hp -= damage;
-      wolf.flee = 0.8;
-      burst(wolf.x, wolf.y, '#ff5a4e', 8, 120);
+      wolf.flee = WOLF.fleeSeconds;
+      burst(effects, random, wolf.x, wolf.y, '#ff5a4e', 9, 125);
+      floater(effects, wolf.x, wolf.y - 30, `-${damage}`, '#ff9a8a');
       events |= EVENT_HIT;
       if (wolf.hp <= 0) {
         wolf.dead = true;
         state.stats.wolvesDown += 1;
-        addMessage('Wolf driven off!');
+        addMessage(wolf.kind === 'alpha' ? 'The Ashmane falls! The hollow breathes again.' : 'Wolf driven off!');
         events |= EVENT_WOLF_DOWN;
       }
+    }
+    for (const rabbit of state.rabbits) {
+      if (rabbit.dead || !inArc({ ...rabbit, radius: 12 })) continue;
+      rabbit.dead = true;
+      state.inventory.meat += 1;
+      burst(effects, random, rabbit.x, rabbit.y, '#e8e2d2', 8, 80);
+      floater(effects, rabbit.x, rabbit.y - 22, '+1 meat', '#ffe9b0');
+      addMessage('Rabbit caught — meat for the pot');
+      events |= EVENT_HIT;
     }
     return events;
   }
 
-  function canAfford(cost) {
-    return state.inventory.wood >= cost.wood && state.inventory.stone >= cost.stone;
-  }
-
-  function tryBuild(type) {
-    const cost = BUILD[type];
-    if (!cost || !canAfford(cost)) return 0;
+  function tryBuild(id) {
+    const entry = buildEntry(id);
+    if (!entry || !canAfford(state.inventory, entry.cost)) return 0;
     const p = state.player;
-    if (type === 'spear') {
-      if (p.hasSpear) return 0;
-      state.inventory.wood -= cost.wood;
-      state.inventory.stone -= cost.stone;
-      p.hasSpear = true;
+    if (entry.kind === 'craft') {
+      if (alreadyCarries(p, id)) return 0;
+      payCost(state.inventory, entry.cost);
+      if (id === 'spear') p.hasSpear = true;
+      if (id === 'axe') p.hasAxe = true;
       state.stats.built += 1;
-      addMessage('Spear crafted — longer reach, double damage');
+      addMessage(`${entry.label} made — ${entry.hint}`);
+      burst(effects, random, p.x, p.y - 12, '#ffe9b0', 10, 70);
       return EVENT_BUILD;
     }
-    const px = p.x + p.facing * 44;
-    const py = p.y + 30;
-    state.inventory.wood -= cost.wood;
-    state.inventory.stone -= cost.stone;
-    state.structures.push({ type, x: px, y: py, lit: true, flicker: random() * Math.PI * 2 });
+    const px = p.x + p.facing * 46;
+    const py = p.y + 26;
+    if (isWater(px, py)) {
+      addMessage('Too wet to build there');
+      return 0;
+    }
+    payCost(state.inventory, entry.cost);
+    state.structures.push({
+      type: id, x: px, y: py,
+      lit: id === 'campfire' || id === 'torch',
+      flicker: random() * Math.PI * 2,
+      armed: id === 'snare',
+      hasMeat: false,
+    });
     state.stats.built += 1;
-    if (type === 'campfire') addMessage('Campfire built — wolves keep their distance');
-    if (type === 'torch') addMessage('Torch planted — a ring of light');
-    if (type === 'shelter') addMessage('Shelter raised — rest here at night');
-    burst(px, py - 10, '#ffb347', 14, 80);
+    if (id === 'campfire') addMessage('Campfire raised — its light is a wall to wolves');
+    if (id === 'torch') addMessage('Torch planted — a ring of light');
+    if (id === 'fence') addMessage('Stone fence — the pack cannot pass');
+    if (id === 'shelter') addMessage('Shelter raised — mend in its lee');
+    if (id === 'snare') addMessage('Snare set — rabbits beware');
+    burst(effects, random, px, py - 10, '#ffb347', 12, 75);
     return EVENT_BUILD;
+  }
+
+  function tryCook() {
+    const p = state.player;
+    const atFire = state.structures.some(
+      (s) => s.type === 'campfire' && s.lit && distanceBetween(p.x, p.y, s.x, s.y) < 130,
+    );
+    if (!atFire) return 0;
+    if (!canAfford(state.inventory, STEW_COST)) {
+      addMessage('Stew needs 1 berry + 1 glowcap, cooked at the fire (F)');
+      return 0;
+    }
+    payCost(state.inventory, STEW_COST);
+    state.inventory.stew += 1;
+    state.stats.cooked += 1;
+    burst(effects, random, p.x, p.y - 14, '#ffb37a', 10, 55);
+    floater(effects, p.x, p.y - 36, '+1 stew', '#ffd9a0');
+    addMessage('Hearth stew cooked — the best meal in the hollow');
+    return EVENT_COOK;
   }
 
   function tryEat() {
     const p = state.player;
-    if (state.inventory.berry <= 0) return 0;
-    if (p.hunger >= PLAYER.maxHunger && p.hp >= PLAYER.maxHealth) return 0;
-    state.inventory.berry -= 1;
-    p.hunger = Math.min(PLAYER.maxHunger, p.hunger + 25);
-    p.hp = Math.min(PLAYER.maxHealth, p.hp + 5);
-    burst(p.x, p.y - 10, '#d94f6b', 8, 60);
-    addMessage('Ate a mossberry (+25 food)');
-    return EVENT_GATHER;
+    if (p.hunger >= PLAYER.maxHunger - 1 && p.hp >= PLAYER.maxHealth - 1) return 0;
+    for (const food of ['stew', 'meat', 'berry', 'mushroom']) {
+      if (state.inventory[food] <= 0) continue;
+      const spec = FOODS[food];
+      state.inventory[food] -= 1;
+      p.hunger = Math.min(PLAYER.maxHunger, p.hunger + spec.hunger);
+      p.hp = Math.min(PLAYER.maxHealth, p.hp + spec.health);
+      burst(effects, random, p.x, p.y - 10, '#e5567a', 7, 55);
+      floater(effects, p.x, p.y - 34, `${spec.name} +${spec.hunger}`, '#b7f0a0');
+      return EVENT_EAT;
+    }
+    return 0;
   }
 
-  /** Is `x, y` inside the light (and safety) of any lit fire? */
-  function nearFire(x, y) {
-    for (const s of state.structures) {
-      if (!s.lit) continue;
-      const radius = s.type === 'campfire' ? CAMPFIRE_LIGHT : s.type === 'torch' ? TORCH_LIGHT : 0;
-      if (radius > 0 && distance(x, y, s.x, s.y) < radius * 0.62) return true;
-    }
-    return false;
-  }
-
-  function nearShelter(x, y) {
-    for (const s of state.structures) {
-      if (s.type === 'shelter' && distance(x, y, s.x, s.y) < 150) return true;
-    }
-    return false;
-  }
-
-  function spawnWolves(dt) {
-    if (!isNight(state)) return;
-    state.spawnTimer -= dt;
-    if (state.spawnTimer > 0) return;
-    const alive = state.wolves.filter((w) => !w.dead).length;
-    const wanted = Math.min(WOLF.maxAlive, WOLF.spawnPerNight + (state.day - 1) * WOLF.spawnExtraPerDay);
-    if (alive >= wanted) {
-      state.spawnTimer = 4;
-      return;
-    }
-    state.spawnTimer = 5 + random() * 4;
+  /** Sleeping meat in a sprung snare is gathered by walking up to it. */
+  function tendSnares() {
     const p = state.player;
-    const angle = random() * Math.PI * 2;
-    const dist = WOLF.spawnDistance + random() * WOLF.spawnSpread;
-    const x = Math.max(40, Math.min(WORLD_WIDTH - 40, p.x + Math.cos(angle) * dist));
-    const y = Math.max(40, Math.min(WORLD_HEIGHT - 40, p.y + Math.sin(angle) * dist));
-    state.wolves.push({ x, y, hp: WOLF.health, state: 'stalk', cooldown: 0, flee: 0, dead: false, phase: random() * Math.PI * 2 });
-    if (alive === 0) addMessage('Night falls — wolves are hunting!');
+    for (let i = state.structures.length - 1; i >= 0; i -= 1) {
+      const s = state.structures[i];
+      if (s.type === 'snare' && s.hasMeat && distanceBetween(p.x, p.y, s.x, s.y) < 58) {
+        state.structures.splice(i, 1);
+        state.inventory.meat += 1;
+        floater(effects, s.x, s.y - 26, '+1 meat (snare)', '#ffe9b0');
+        addMessage('The snare caught a rabbit!');
+      }
+    }
   }
 
-  function step(dt, input, demo) {
-    if (state.over) return 0;
+  function rollWeather(dt) {
+    state.weatherTimer -= dt;
+    if (state.weatherTimer > 0) return;
+    state.weatherTimer = WEATHER.checkEvery[0] + random() * (WEATHER.checkEvery[1] - WEATHER.checkEvery[0]);
+    const raining = state.rain > 0;
+    state.rain = raining ? 0 : (random() < WEATHER.rainChance ? 1 : 0);
+    if (state.rain > 0) addMessage('Rain — the hollow drips and glistens');
+  }
+
+  function step(dt, input, demo = false) {
+    if (state.over || state.won) return 0;
     let events = 0;
     const p = state.player;
     state.time += dt;
     const before = state.timeOfDay;
-    state.timeOfDay += dt / DAY_LENGTH;
+    state.timeOfDay += dt / DAY_SECONDS;
     if (state.timeOfDay >= 1) {
       state.timeOfDay -= 1;
       state.day += 1;
-      state.stats.daysSurvived = state.day - 1;
-      addMessage(`Day ${state.day} — you survived the night!`);
+      state.stats.nightsSurvived = state.day - 1;
+      if (state.day > NIGHTS_TO_WIN) {
+        state.won = true;
+        addMessage('Dawn of the eighth day — you walk out of the hollow!');
+        return EVENT_WIN;
+      }
+      addMessage(`Day ${state.day} — night ${state.day - 1} of ${NIGHTS_TO_WIN} endured`);
       events |= EVENT_DAY;
     }
-    if (before < 0.55 && state.timeOfDay >= 0.55) addMessage('Dusk — build a fire before dark.');
-    if (before < 0.66 && state.timeOfDay >= 0.66) addMessage('Night — stay near the fire!');
-
-    // Weather: rain comes and goes, and puts out nothing — but it dims the fireflies.
-    state.rainTimer -= dt;
-    if (state.rainTimer <= 0) {
-      state.rainTimer = 14 + random() * 22;
-      state.rain = state.rain > 0 ? 0 : (random() < 0.35 ? 1 : 0);
-      if (state.rain > 0) addMessage('Rain — the hollow drips.');
+    if (before < DUSK_AT && state.timeOfDay >= DUSK_AT) addMessage('Dusk — raise a fire before dark (B)');
+    if (before < NIGHT_AT && state.timeOfDay >= NIGHT_AT) {
+      addMessage('Night falls — stay in the firelight');
+      events |= EVENT_HOWL;
     }
 
-    // Movement, clamped to the hollow (player.js owns the walk itself).
-    const mx = input.mx || 0;
-    const my = input.my || 0;
-    movePlayer(p, dt, mx, my);
-    p.swing = Math.max(0, p.swing - dt);
-    p.attackCooldown = Math.max(0, p.attackCooldown - dt);
+    rollWeather(dt);
 
-    if (input.gather) events |= tryGather(dt);
-    if (input.attack) events |= tryAttack(input.attackX ?? p.x + p.facing * 60, input.attackY ?? p.y);
+    movePlayer(p, dt, input.mx || 0, input.my || 0);
+    p.swing = Math.max(0, p.swing - dt);
+    p.strikeCooldown = Math.max(0, p.strikeCooldown - dt);
+    p.workCooldown = Math.max(0, p.workCooldown - dt);
+    p.hurtFlash = Math.max(0, p.hurtFlash - dt);
+
+    if (input.work) events |= tryWork(dt);
+    else {
+      p.workTarget = nearestNode();
+      p.workProgress = 0;
+    }
+    if (input.strike) events |= tryStrike(input.strikeX ?? p.x + p.facing * 60, input.strikeY ?? p.y);
     if (input.build) events |= tryBuild(input.build);
+    if (input.cook) events |= tryCook();
     if (input.eat) events |= tryEat();
 
-    // Hunger drains; an empty belly eats health instead.
-    p.hunger = Math.max(0, p.hunger - PLAYER.hungerDrain * dt);
+    // Hunger always drains; an empty belly starts on health instead.
+    p.hunger = Math.max(0, p.hunger - PLAYER.hungerPerSecond * dt * (1 + (state.day - 1) * 0.04));
     if (p.hunger <= 0) {
-      p.hp -= PLAYER.starveDamage * dt;
-      if (Math.floor(state.time * 2) !== Math.floor((state.time - dt) * 2)) addMessage('Starving! Eat mossberries (Q).');
+      p.hp -= PLAYER.starvePerSecond * dt;
+      if (Math.floor(state.time * 2) !== Math.floor((state.time - dt) * 2)) addMessage('Starving! Eat something (Q)');
     }
-    // Firelight and shelter mend the traveller.
-    if ((nearFire(p.x, p.y) || nearShelter(p.x, p.y)) && p.hp < PLAYER.maxHealth) {
-      p.hp = Math.min(PLAYER.maxHealth, p.hp + PLAYER.healNearFire * dt);
+    // Firelight and a shelter's lee mend the traveller.
+    const mending = playerNearFire(state)
+      || state.structures.some((s) => s.type === 'shelter' && distanceBetween(p.x, p.y, s.x, s.y) < 140);
+    if (mending && p.hp < PLAYER.maxHealth) {
+      p.hp = Math.min(PLAYER.maxHealth, p.hp + PLAYER.mendNearFire * dt);
     }
 
-    spawnWolves(dt);
-    events |= updateWolves(state, dt, random, nearFire, nearShelter);
+    directSpawns(state, dt, random);
+    tendRabbits(state, dt, random);
+    const outcome = updateWolves(state, dt);
+    if (outcome.bitten) {
+      events |= EVENT_BITE;
+      addShake(effects, 5);
+    }
     state.wolves = state.wolves.filter((w) => !w.dead);
+    tendSnares();
 
-    // Nodes grow back; particles fade; messages expire.
+    // Fires breathe out embers.
+    for (const s of state.structures) {
+      if (s.lit && random() < dt * 7) ember(effects, random, s.x, s.y - 12);
+    }
     for (const node of state.nodes) {
       if (!node.active) {
         node.respawn -= dt;
@@ -363,23 +420,13 @@ export function createWorld(random) {
         }
       }
     }
-    for (let i = state.particles.length - 1; i >= 0; i -= 1) {
-      const pt = state.particles[i];
-      pt.life -= dt;
-      pt.x += pt.vx * dt;
-      pt.y += pt.vy * dt;
-      pt.vy += 60 * dt;
-      if (pt.life <= 0) state.particles.splice(i, 1);
-    }
     for (let i = state.messages.length - 1; i >= 0; i -= 1) {
       state.messages[i].life -= dt;
       if (state.messages[i].life <= 0) state.messages.splice(i, 1);
     }
-    for (const f of state.fireflies) {
-      f.phase += dt * f.speed;
-      f.x += Math.cos(f.phase) * 12 * dt;
-      f.y += Math.sin(f.phase * 0.7) * 10 * dt;
-    }
+    updateAmbient(state.ambient, dt);
+    updateEffects(effects, dt, random);
+    void demo;
 
     if (p.hp <= 0) {
       p.hp = 0;
@@ -390,5 +437,5 @@ export function createWorld(random) {
   }
 
   reset();
-  return { state, reset, step, addMessage, burst, nearestNode, tryBuild, canAfford, nearFire, nearShelter };
+  return { state, reset, step, addMessage, nearestNode };
 }

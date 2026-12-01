@@ -1,119 +1,101 @@
-// Mosslight Hollow — input: WASD/arrows to walk, mouse click to strike, E to gather,
-// Q to eat, B for the build menu (1–4 to place, Esc to close), Space/Enter to confirm,
-// P to pause. All keys are read once per frame and handed to the loop as actions.
+// Mosslight Hollow — hands and eyes: the keyboard and mouse, read once a frame
+// and handed to the loop as plain answers (a direction, a set of one-shot
+// actions, a held key, a click point). Nothing about the world lives here.
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_EAT = 4;
 export const ACTION_BUILD_MENU = 8;
-export const ACTION_CLOSE_MENU = 16;
+export const ACTION_COOK = 16;
 
-const MOVE_KEYS = {
-  KeyW: [0, -1],
-  ArrowUp: [0, -1],
-  KeyS: [0, 1],
-  ArrowDown: [0, 1],
-  KeyA: [-1, 0],
-  ArrowLeft: [-1, 0],
-  KeyD: [1, 0],
-  ArrowRight: [1, 0],
+const DIRECTION_KEYS = {
+  KeyW: [0, -1], ArrowUp: [0, -1],
+  KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0],
+  KeyD: [1, 0], ArrowRight: [1, 0],
 };
+const CHOICE_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'];
 
 export function createInput(canvas) {
-  const keys = new Set();
-  const pressed = new Set();
-  let mouseDown = false;
-  let mouseX = 0;
-  let mouseY = 0;
-  let mouseClicked = false;
+  const held = new Set();
+  const tapped = new Set();
+  let pointerX = 0;
+  let pointerY = 0;
+  let clickQueued = null;
 
-  function onKeyDown(event) {
+  window.addEventListener('keydown', (event) => {
     if (event.repeat) return;
-    keys.add(event.code);
-    pressed.add(event.code);
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
-      event.preventDefault();
-    }
-  }
-
-  function onKeyUp(event) {
-    keys.delete(event.code);
-  }
-
-  function onMouseMove(event) {
-    const rect = canvas.getBoundingClientRect();
-    mouseX = event.clientX - rect.left;
-    mouseY = event.clientY - rect.top;
-  }
-
-  function onMouseDown(event) {
-    mouseDown = true;
-    mouseClicked = true;
-    onMouseMove(event);
-  }
-
-  function onMouseUp() {
-    mouseDown = false;
-  }
-
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  canvas.addEventListener('mousemove', onMouseMove);
-  canvas.addEventListener('mousedown', onMouseDown);
-  window.addEventListener('mouseup', onMouseUp);
-  // Right-click is a strike like any click: never open the browser menu over the game.
+    held.add(event.code);
+    tapped.add(event.code);
+    if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
+  });
+  window.addEventListener('keyup', (event) => held.delete(event.code));
+  canvas.addEventListener('mousemove', (event) => {
+    const box = canvas.getBoundingClientRect();
+    pointerX = event.clientX - box.left;
+    pointerY = event.clientY - box.top;
+  });
+  canvas.addEventListener('mousedown', (event) => {
+    const box = canvas.getBoundingClientRect();
+    pointerX = event.clientX - box.left;
+    pointerY = event.clientY - box.top;
+    clickQueued = { x: pointerX, y: pointerY };
+  });
+  // A right-click strike should never summon the browser's own menu.
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-  /** Movement direction this frame, normalised by the caller. */
+  /** The walk direction the held keys ask for (not normalised; player.js does that). */
   function direction() {
     let x = 0;
     let y = 0;
-    for (const code of keys) {
-      const move = MOVE_KEYS[code];
-      if (move) {
-        x += move[0];
-        y += move[1];
+    for (const code of held) {
+      const step = DIRECTION_KEYS[code];
+      if (step) {
+        x += step[0];
+        y += step[1];
       }
     }
     return { x, y };
   }
 
-  /** Edge-triggered actions since the last call (confirm, pause, eat, build menu). */
+  /** One-shot actions tapped since the last call; reading them spends them. */
   function takeActions() {
     let actions = 0;
-    if (pressed.has('Space') || pressed.has('Enter')) actions |= ACTION_CONFIRM;
-    if (pressed.has('KeyP') || pressed.has('Escape')) actions |= ACTION_PAUSE;
-    if (pressed.has('KeyQ')) actions |= ACTION_EAT;
-    if (pressed.has('KeyB')) actions |= ACTION_BUILD_MENU;
-    pressed.clear();
+    if (tapped.has('Space') || tapped.has('Enter')) actions |= ACTION_CONFIRM;
+    if (tapped.has('KeyP') || tapped.has('Escape')) actions |= ACTION_PAUSE;
+    if (tapped.has('KeyQ')) actions |= ACTION_EAT;
+    if (tapped.has('KeyB')) actions |= ACTION_BUILD_MENU;
+    if (tapped.has('KeyF')) actions |= ACTION_COOK;
+    tapped.clear();
     return actions;
   }
 
-  /** Is the gather key held down right now? */
-  function gathering() {
-    return keys.has('KeyE');
+  /** Is the work key (E) being held down right now? */
+  function working() {
+    return held.has('KeyE');
   }
 
-  /** A build-menu digit pressed since the last call, 1–4, or 0. */
-  function takeBuildChoice() {
-    for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) {
-      if (pressed.has(code)) {
-        pressed.delete(code);
+  /** A build-menu number (1-7) tapped since the last call, or 0 when none. */
+  function takeChoice() {
+    for (const code of CHOICE_KEYS) {
+      if (tapped.has(code)) {
+        tapped.delete(code);
         return Number(code.slice(-1));
       }
     }
     return 0;
   }
 
-  /** Mouse click since the last call, in canvas pixels, or null. */
+  /** The click point queued since the last call, in canvas pixels, or null. */
   function takeClick() {
-    if (!mouseClicked) return null;
-    mouseClicked = false;
-    return { x: mouseX, y: mouseY, down: mouseDown };
+    const click = clickQueued;
+    clickQueued = null;
+    return click;
   }
 
-  function mousePosition() {
-    return { x: mouseX, y: mouseY };
+  /** Where the pointer rests, in canvas pixels. */
+  function pointer() {
+    return { x: pointerX, y: pointerY };
   }
 
-  return { direction, takeActions, gathering, takeBuildChoice, takeClick, mousePosition };
+  return { direction, takeActions, working, takeChoice, takeClick, pointer };
 }
