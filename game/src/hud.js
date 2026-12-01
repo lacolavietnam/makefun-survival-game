@@ -1,10 +1,13 @@
-// Mosslight Hollow — the frame around the world: health and hunger bars with
-// drawn icons, the day dial with its seven night-pips, the inventory strip,
-// the build & craft menu, the message ribbon, and the full screens (title,
-// paused, fallen, walked-out). Wood-brown panels, cream text: the same
-// palette as the hollow itself, so the frame feels carved from it.
+// Mosslight Hollow — the frame around the world: four body bars with drawn
+// icons (health, hunger, thirst, warmth), the beacon quest chain printed as
+// a parchment of errands, the day dial with its seven night-pips and the
+// weather's name, the inventory strip, the build & craft menu, the message
+// ribbon, and the full screens (title, paused, fallen, rescued, walked-out).
+// Wood-brown panels, cream text: the same palette as the hollow itself, so
+// the frame feels carved from it.
 import { NIGHTS_TO_WIN } from './config.js';
 import { BUILD_BOOK, costText, canAfford, alreadyCarries } from './crafting.js';
+import { QUEST_STEPS } from './quests.js';
 import { isDusk, isNight } from './world.js';
 import { contextHint, playerFractions } from './player.js';
 
@@ -49,7 +52,7 @@ export function createHud(canvas) {
       ctx.bezierCurveTo(x - 6.5, y - 3, x - 2.2, y - 7.5, x, y - 3.2);
       ctx.bezierCurveTo(x + 2.2, y - 7.5, x + 6.5, y - 3, x, y + 4.5);
       ctx.fill();
-    } else {
+    } else if (kind === 'food') {
       // A drumstick: a round of meat and the bone sticking out of it.
       ctx.beginPath();
       ctx.ellipse(x - 2, y - 2, 5.6, 4.6, -0.6, 0, Math.PI * 2);
@@ -63,6 +66,22 @@ export function createHud(canvas) {
       ctx.beginPath();
       ctx.arc(x + 7.5, y + 4, 1.9, 0, Math.PI * 2);
       ctx.arc(x + 5.4, y + 6.8, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === 'drop') {
+      // A water drop, plump below and pointed above.
+      ctx.beginPath();
+      ctx.moveTo(x, y - 8);
+      ctx.bezierCurveTo(x + 5.5, y - 1, x + 6, y + 2.5, x + 6, y + 4);
+      ctx.bezierCurveTo(x + 6, y + 8, x - 6, y + 8, x - 6, y + 4);
+      ctx.bezierCurveTo(x - 6, y + 2.5, x - 5.5, y - 1, x, y - 8);
+      ctx.fill();
+    } else {
+      // A flame: warmth's mark, twin-lobed like the campfire's own.
+      ctx.beginPath();
+      ctx.moveTo(x, y + 8);
+      ctx.bezierCurveTo(x - 7, y + 3, x - 5, y - 3, x - 1.5, y - 6);
+      ctx.bezierCurveTo(x - 0.5, y - 2, x + 0.5, y - 1, x + 1.8, y - 8);
+      ctx.bezierCurveTo(x + 6, y - 3, x + 7, y + 3, x, y + 8);
       ctx.fill();
     }
   }
@@ -154,6 +173,20 @@ export function createHud(canvas) {
       ctx.beginPath();
       ctx.ellipse(x, y - 3, 7, 2.4, 0, 0, Math.PI * 2);
       ctx.fill();
+    } else if (kind === 'shard') {
+      // A sparkshard: two pale blades crossed, bright at the heart.
+      ctx.fillStyle = '#8fd4f2';
+      ctx.beginPath();
+      ctx.moveTo(x, y - 10);
+      ctx.lineTo(x + 4.5, y + 4);
+      ctx.lineTo(x, y + 9);
+      ctx.lineTo(x - 4.5, y + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#eaf8ff';
+      ctx.beginPath();
+      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
     } else if (kind === 'spear') {
       ctx.strokeStyle = '#c8ccd2';
       ctx.lineWidth = 2.6;
@@ -187,7 +220,7 @@ export function createHud(canvas) {
     const inv = state.inventory;
     const slots = [
       ['wood', inv.wood], ['stone', inv.stone], ['berry', inv.berry], ['fiber', inv.fiber],
-      ['mushroom', inv.mushroom], ['meat', inv.meat], ['stew', inv.stew],
+      ['mushroom', inv.mushroom], ['meat', inv.meat], ['stew', inv.stew], ['shard', inv.shard],
     ];
     const toolSlots = [
       ['spear', state.player.hasSpear], ['axe', state.player.hasAxe],
@@ -203,7 +236,7 @@ export function createHud(canvas) {
     ctx.fillText('PACK', x, y - 9);
     slots.forEach(([kind, count], i) => {
       const sx = x + i * 46;
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillStyle = kind === 'shard' && count > 0 ? 'rgba(140,220,255,0.16)' : 'rgba(255,255,255,0.08)';
       roundRect(sx, y, 40, 40, 7);
       ctx.fill();
       slotIcon(kind, sx + 20, y + 14);
@@ -227,6 +260,52 @@ export function createHud(canvas) {
     });
   }
 
+  /**
+   * The way out, as a parchment of errands under the body bars: done steps
+   * ticked gold, the current one lit, the rest waiting in the dusk.
+   */
+  function drawQuestPanel(state) {
+    const w = 274;
+    const x = 11;
+    const y = 122;
+    const h = 34 + QUEST_STEPS.length * 21;
+    panel(x, y, w, h);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd98a';
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.fillText('THE WAY OUT — RAISE THE BEACON', x + 12, y + 15);
+    QUEST_STEPS.forEach((step, i) => {
+      const sy = y + 36 + i * 21;
+      const done = i < state.quest.stepIndex || step.done(state) && i <= state.quest.stepIndex;
+      const current = i === state.quest.stepIndex;
+      // The tick box.
+      ctx.strokeStyle = done ? '#ffd23e' : current ? '#ffe9b0' : 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 1.6;
+      roundRect(x + 12, sy - 7, 13, 13, 3);
+      ctx.stroke();
+      if (done) {
+        ctx.strokeStyle = '#ffd23e';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(x + 14.5, sy - 0.5);
+        ctx.lineTo(x + 17.5, sy + 3);
+        ctx.lineTo(x + 23, sy - 4.5);
+        ctx.stroke();
+      }
+      ctx.font = current ? 'bold 12px system-ui, sans-serif' : '12px system-ui, sans-serif';
+      ctx.fillStyle = done ? 'rgba(255,217,138,0.85)' : current ? '#fff' : 'rgba(255,255,255,0.55)';
+      ctx.fillText(step.title, x + 32, sy);
+      ctx.textAlign = 'right';
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.fillStyle = done ? '#ffd23e' : current ? '#a8e6ff' : 'rgba(255,255,255,0.4)';
+      ctx.fillText(step.progress(state), x + w - 10, sy);
+      ctx.textAlign = 'left';
+    });
+  }
+
+  const WEATHER_NAMES = { clear: 'Clear', rain: 'Rain', fog: 'Fog', storm: 'Storm' };
+
   function drawDayDial(state) {
     const w = 218;
     const x = canvas.width - w - 14;
@@ -240,7 +319,8 @@ export function createHud(canvas) {
     const phase = isNight(state) ? 'Night' : isDusk(state) ? 'Dusk' : 'Daylight';
     ctx.font = '12px system-ui, sans-serif';
     ctx.fillStyle = isNight(state) ? '#bcd0ff' : '#ffd98a';
-    ctx.fillText(phase, x + 14, y + 40);
+    const weather = WEATHER_NAMES[state.weather] ?? 'Clear';
+    ctx.fillText(state.weather === 'clear' ? phase : `${phase} · ${weather}`, x + 14, y + 40);
     // The sun/moon dot riding its arc.
     const cx = x + w - 44;
     const cy = y + 40;
@@ -310,7 +390,7 @@ export function createHud(canvas) {
   }
 
   function drawBuildMenu(state) {
-    const w = 480;
+    const w = 500;
     const h = 56 + BUILD_BOOK.length * 46;
     const x = (canvas.width - w) / 2;
     const y = (canvas.height - h) / 2;
@@ -330,9 +410,18 @@ export function createHud(canvas) {
       const afford = canAfford(state.inventory, entry.cost);
       const owned = alreadyCarries(state.player, entry.id);
       const usable = afford && !owned;
-      ctx.fillStyle = usable ? 'rgba(255,255,255,0.11)' : 'rgba(255,255,255,0.04)';
+      const isBeacon = entry.id === 'beacon';
+      ctx.fillStyle = isBeacon
+        ? (usable ? 'rgba(140,220,255,0.16)' : 'rgba(140,220,255,0.06)')
+        : usable ? 'rgba(255,255,255,0.11)' : 'rgba(255,255,255,0.04)';
       roundRect(x + 12, ey - 19, w - 24, 38, 8);
       ctx.fill();
+      if (isBeacon) {
+        ctx.strokeStyle = 'rgba(140,220,255,0.5)';
+        ctx.lineWidth = 1.2;
+        roundRect(x + 12, ey - 19, w - 24, 38, 8);
+        ctx.stroke();
+      }
       ctx.fillStyle = usable ? '#fff' : 'rgba(255,255,255,0.5)';
       ctx.font = 'bold 14px system-ui, sans-serif';
       ctx.fillText(`[${i + 1}] ${entry.label}`, x + 24, ey - 6);
@@ -349,33 +438,40 @@ export function createHud(canvas) {
 
   function statsLine(state) {
     const st = state.stats;
-    return `${st.nightsSurvived} night${st.nightsSurvived === 1 ? '' : 's'} endured · gathered ${st.gathered} · built ${st.built} · cooked ${st.cooked} · wolves down ${st.wolvesDown} · snared ${st.snared}`;
+    return `${st.nightsSurvived} night${st.nightsSurvived === 1 ? '' : 's'} endured · gathered ${st.gathered} · built ${st.built} · cooked ${st.cooked} · wolves down ${st.wolvesDown} · boars down ${st.boarsDown} · snared ${st.snared}`;
   }
 
-  function drawTitle(state, best) {
+  function drawTitle(state, best, saveInfo) {
     ctx.fillStyle = 'rgba(5,10,6,0.52)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd98a';
     ctx.font = 'bold 58px Georgia, serif';
-    ctx.fillText('Mosslight Hollow', canvas.width / 2, canvas.height / 2 - 118);
+    ctx.fillText('Mosslight Hollow', canvas.width / 2, canvas.height / 2 - 148);
     ctx.fillStyle = '#e8f0d8';
     ctx.font = 'italic 18px Georgia, serif';
-    ctx.fillText('Gather by day. Keep the fire lit. Endure seven nights.', canvas.width / 2, canvas.height / 2 - 76);
+    ctx.fillText('Gather by day. Keep the fire lit. Find a way out.', canvas.width / 2, canvas.height / 2 - 106);
     ctx.font = '15px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillText('Chop pines, crack boulders, pick berries and glowcaps across five wild grounds.', canvas.width / 2, canvas.height / 2 - 34);
-    ctx.fillText('Raise a campfire, fence your camp in stone, snare rabbits, cook stew —', canvas.width / 2, canvas.height / 2 - 10);
-    ctx.fillText('because at night the pack hunts, and on later nights the Ashmane leads it.', canvas.width / 2, canvas.height / 2 + 14);
+    ctx.fillText('Two ways out of the hollow: endure seven nights — or raise the Signal Beacon,', canvas.width / 2, canvas.height / 2 - 66);
+    ctx.fillText('light it at dusk, and hold one burning night while the whole pack comes.', canvas.width / 2, canvas.height / 2 - 42);
+    ctx.fillText('Cross five wild grounds for wood, stone, berries, glowcaps and sparkshards;', canvas.width / 2, canvas.height / 2 - 12);
+    ctx.fillText('mind your health, hunger, thirst and warmth; drink at the pond, warm at the fire.', canvas.width / 2, canvas.height / 2 + 12);
+    ctx.fillText('By day the Thornback boar owns the stone country. By night, the pack — and the Ashmane.', canvas.width / 2, canvas.height / 2 + 36);
     ctx.fillStyle = '#ffd23e';
     ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.fillText('WASD walk · E work · Click strike · B build · F cook at a fire · Q eat', canvas.width / 2, canvas.height / 2 + 52);
+    ctx.fillText('WASD walk · E work · Click strike · B build · F cook / light beacon · Q eat · R drink', canvas.width / 2, canvas.height / 2 + 72);
     ctx.font = 'bold 18px system-ui, sans-serif';
-    ctx.fillText('Press Space to wake in the hollow', canvas.width / 2, canvas.height / 2 + 88);
+    ctx.fillText('Press Space to wake in the hollow', canvas.width / 2, canvas.height / 2 + 106);
+    if (saveInfo) {
+      ctx.fillStyle = '#a8e6ff';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.fillText(`Press C to continue — Day ${saveInfo.day}, ${saveInfo.step} of 4 errands done (the hollow remembers)`, canvas.width / 2, canvas.height / 2 + 134);
+    }
     if (best > 0) {
       ctx.fillStyle = 'rgba(255,255,255,0.7)';
       ctx.font = '13px system-ui, sans-serif';
-      ctx.fillText(`Best so far: ${best} night${best === 1 ? '' : 's'} endured`, canvas.width / 2, canvas.height / 2 + 116);
+      ctx.fillText(`Best so far: ${best} night${best === 1 ? '' : 's'} endured`, canvas.width / 2, canvas.height / 2 + (saveInfo ? 160 : 134));
     }
     void state;
   }
@@ -386,29 +482,44 @@ export function createHud(canvas) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ff8a7a';
     ctx.font = 'bold 46px Georgia, serif';
-    ctx.fillText('The hollow claims another', canvas.width / 2, canvas.height / 2 - 56);
+    ctx.fillText('The hollow claims another', canvas.width / 2, canvas.height / 2 - 64);
     ctx.fillStyle = '#fff';
     ctx.font = '17px system-ui, sans-serif';
-    ctx.fillText(statsLine(state), canvas.width / 2, canvas.height / 2 - 12);
+    ctx.fillText(statsLine(state), canvas.width / 2, canvas.height / 2 - 18);
+    ctx.fillStyle = '#a8e6ff';
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillText(questLineFor(state), canvas.width / 2, canvas.height / 2 + 12);
     ctx.fillStyle = '#ffd23e';
     ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.fillText('Press Space to try again', canvas.width / 2, canvas.height / 2 + 30);
+    ctx.fillText('Press Space to try again', canvas.width / 2, canvas.height / 2 + 48);
+  }
+
+  function questLineFor(state) {
+    const done = state.quest.stepIndex;
+    if (done <= 0) return 'The beacon chain was never begun — the errands wait on the left of the screen.';
+    return `Beacon chain: ${done} of ${QUEST_STEPS.length} errands done when the dark came.`;
   }
 
   function drawWon(state) {
+    const rescued = state.quest.rescued;
     ctx.fillStyle = 'rgba(8,14,6,0.55)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffe27a';
+    ctx.fillStyle = rescued ? '#a8e6ff' : '#ffe27a';
     ctx.font = 'bold 46px Georgia, serif';
-    ctx.fillText('You walk out of the hollow', canvas.width / 2, canvas.height / 2 - 56);
+    ctx.fillText(rescued ? 'Rescued at dawn' : 'You walk out of the hollow', canvas.width / 2, canvas.height / 2 - 64);
     ctx.fillStyle = '#fff';
     ctx.font = '17px system-ui, sans-serif';
-    ctx.fillText(`Seven nights endured — the moss lets go of your name.`, canvas.width / 2, canvas.height / 2 - 14);
-    ctx.fillText(statsLine(state), canvas.width / 2, canvas.height / 2 + 14);
+    if (rescued) {
+      ctx.fillText('The beacon burned through the night — and at first light, they came for you.', canvas.width / 2, canvas.height / 2 - 20);
+      ctx.fillText(`Out on day ${state.day}, with ${state.stats.nightsSurvived} night${state.stats.nightsSurvived === 1 ? '' : 's'} endured.`, canvas.width / 2, canvas.height / 2 + 6);
+    } else {
+      ctx.fillText('Seven nights endured — the moss lets go of your name.', canvas.width / 2, canvas.height / 2 - 20);
+    }
+    ctx.fillText(statsLine(state), canvas.width / 2, canvas.height / 2 + 32);
     ctx.fillStyle = '#ffd23e';
     ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.fillText('Press Space to survive it again', canvas.width / 2, canvas.height / 2 + 52);
+    ctx.fillText('Press Space to survive it again', canvas.width / 2, canvas.height / 2 + 66);
   }
 
   function drawPaused() {
@@ -420,15 +531,18 @@ export function createHud(canvas) {
     ctx.fillText('Paused', canvas.width / 2, canvas.height / 2 - 10);
     ctx.font = '15px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fillText('Press P or Esc to keep surviving', canvas.width / 2, canvas.height / 2 + 24);
+    ctx.fillText('Your camp is saved. Press P or Esc to keep surviving', canvas.width / 2, canvas.height / 2 + 24);
   }
 
-  function draw(state, screen, best, buildMenuOpen, nearFire) {
+  function draw(state, screen, best, buildMenuOpen, nearFire, saveInfo = null) {
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
       const p = state.player;
       const frac = playerFractions(p);
       bar(16, 14, 224, 18, frac.health, frac.health > 0.35 ? '#e0524a' : '#ff2e1e', `${Math.ceil(p.hp)} / 100`, 'heart');
       bar(16, 42, 224, 18, frac.hunger, frac.hunger > 0.3 ? '#e8912e' : '#ff5a1e', `${Math.ceil(p.hunger)} / 100`, 'food');
+      bar(16, 70, 224, 18, frac.thirst, frac.thirst > 0.32 ? '#3f9fd8' : '#ff5a1e', `${Math.ceil(p.thirst)} / 100`, 'drop');
+      bar(16, 98, 224, 18, frac.warmth, frac.warmth > 0.3 ? '#e8b13a' : '#7ec8ff', `${Math.ceil(p.warmth)} / 100`, 'flame');
+      drawQuestPanel(state);
       drawDayDial(state);
       drawInventory(state);
       drawMessages(state);
@@ -436,7 +550,7 @@ export function createHud(canvas) {
       if (buildMenuOpen) drawBuildMenu(state);
       if (screen === SCREEN_PAUSED) drawPaused();
     } else if (screen === SCREEN_TITLE) {
-      drawTitle(state, best);
+      drawTitle(state, best, saveInfo);
     } else if (screen === SCREEN_OVER) {
       drawOver(state);
     } else if (screen === SCREEN_WON) {

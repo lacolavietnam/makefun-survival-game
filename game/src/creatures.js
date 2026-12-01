@@ -1,12 +1,13 @@
 // Mosslight Hollow — everything that moves on its own: the wolf pack and the
-// black Ashmane that leads it on later nights, the rabbits that feed you if
-// you are quick or patient, and the small lights (fireflies, grove wisps)
-// that drift for nobody. Wolves think in four states — stalk, chase, circle
-// the light, flee — and fences and firelight are walls to them.
+// black Ashmane that leads it on later nights, the Thornback boars that own
+// the daylight, the rabbits that feed you if you are quick or patient, and
+// the small lights (fireflies, grove wisps) that drift for nobody. Wolves
+// think in four states — stalk, chase, circle the light, flee — and fences
+// and firelight are walls to them.
 import {
-  ALPHA, LIGHT_RADIUS, NIGHT_AT, RABBIT, WEATHER, WOLF, WORLD_HEIGHT, WORLD_WIDTH,
+  ALPHA, BOAR, LIGHT_RADIUS, NIGHT_AT, RABBIT, WEATHER, WOLF, WORLD_HEIGHT, WORLD_WIDTH,
 } from './config.js';
-import { isWater } from './biomes.js';
+import { biomeAt, isWater } from './biomes.js';
 
 export function distanceBetween(ax, ay, bx, by) {
   return Math.hypot(ax - bx, ay - by);
@@ -73,7 +74,8 @@ function makeWolf(state, random, alpha) {
 
 /**
  * The night director: keep the pack at the size this night deserves, and send
- * the Ashmane on its nights. Called every tick; it only acts at night.
+ * the Ashmane on its nights. A burning beacon draws a bigger pack — that is
+ * the bargain of the signal night. Called every tick; it only acts at night.
  */
 export function directSpawns(state, dt, random) {
   const night = state.timeOfDay >= NIGHT_AT;
@@ -82,7 +84,8 @@ export function directSpawns(state, dt, random) {
   if (state.spawnTimer > 0) return;
   state.spawnTimer = 4 + random() * 3;
   const alive = state.wolves.filter((w) => !w.dead);
-  const wanted = Math.min(9, 2 + state.day);
+  const beaconBonus = state.quest.beaconLitTonight ? 3 : 0;
+  const wanted = Math.min(9, 2 + state.day) + beaconBonus;
   if (alive.filter((w) => w.kind === 'wolf').length < wanted) {
     state.wolves.push(makeWolf(state, random, false));
     if (alive.length === 0) state.messages.push({ text: 'Night — the pack is hunting!', life: 3.5 });
@@ -150,6 +153,90 @@ export function tendRabbits(state, dt, random) {
     }
   }
   state.rabbits = state.rabbits.filter((r) => !r.dead);
+}
+
+function makeBoar(state, random) {
+  // Boars root in the stone country and the meadow's east edge.
+  for (let tries = 0; tries < 24; tries += 1) {
+    const x = WORLD_WIDTH * (0.55 + random() * 0.4);
+    const y = WORLD_HEIGHT * (0.15 + random() * 0.6);
+    const biome = biomeAt(x, y);
+    if ((biome === 'boulderfield' || biome === 'meadow') && !isWater(x, y)) {
+      return {
+        x, y, hp: BOAR.health, maxHp: BOAR.health, radius: BOAR.radius,
+        mode: 'graze', dir: random() * Math.PI * 2, turnTimer: 1 + random() * 2,
+        windup: 0, chargeTime: 0, chargeAngle: 0, ramTimer: 0,
+        dead: false, phase: random() * Math.PI * 2, prevX: x, prevY: y,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * The Thornbacks' day. A boar grazes until the traveller strays close; then
+ * it paws the ground (the wind-up is the warning), charges in a straight
+ * line, and rams whatever it reaches. Returns true when a ram lands.
+ */
+export function tendBoars(state, dt, random) {
+  const night = state.timeOfDay >= NIGHT_AT;
+  state.boars = state.boars.filter((b) => !b.dead);
+  if (night) return false; // boars den down at night; the dark belongs to wolves
+  if (state.boars.length < BOAR.count && random() < dt * 0.25) {
+    const boar = makeBoar(state, random);
+    if (boar) state.boars.push(boar);
+  }
+  const p = state.player;
+  let rammed = false;
+  for (const boar of state.boars) {
+    boar.phase += dt * 6;
+    boar.ramTimer = Math.max(0, boar.ramTimer - dt);
+    boar.prevX = boar.x;
+    boar.prevY = boar.y;
+    const d = distanceBetween(boar.x, boar.y, p.x, p.y);
+    if (boar.mode === 'graze') {
+      boar.turnTimer -= dt;
+      if (boar.turnTimer <= 0) {
+        boar.turnTimer = 1.6 + random() * 2.6;
+        boar.dir += (random() - 0.5) * 2.2;
+      }
+      boar.x += Math.cos(boar.dir) * BOAR.wanderSpeed * dt;
+      boar.y += Math.sin(boar.dir) * BOAR.wanderSpeed * dt;
+      if (d < BOAR.noticeRange) {
+        boar.mode = 'windup';
+        boar.windup = BOAR.windupSeconds;
+        state.messages.push({ text: 'A Thornback paws the ground — move!', life: 2 });
+        if (state.messages.length > 3) state.messages.shift();
+      }
+    } else if (boar.mode === 'windup') {
+      boar.chargeAngle = Math.atan2(p.y - boar.y, p.x - boar.x);
+      boar.windup -= dt;
+      if (boar.windup <= 0) {
+        boar.mode = 'charge';
+        boar.chargeTime = BOAR.chargeSeconds;
+      }
+    } else if (boar.mode === 'charge') {
+      boar.chargeTime -= dt;
+      boar.x += Math.cos(boar.chargeAngle) * BOAR.chargeSpeed * dt;
+      boar.y += Math.sin(boar.chargeAngle) * BOAR.chargeSpeed * dt;
+      if (d < boar.radius + 26 && boar.ramTimer <= 0) {
+        boar.ramTimer = BOAR.ramCooldown;
+        p.hp -= BOAR.ram;
+        p.hurtFlash = 0.5;
+        rammed = true;
+        state.messages.push({ text: `The Thornback rams you! -${BOAR.ram}`, life: 2.2 });
+        if (state.messages.length > 3) state.messages.shift();
+        boar.mode = 'graze';
+        boar.turnTimer = 2;
+      }
+      if (boar.chargeTime <= 0) {
+        boar.mode = 'graze';
+        boar.turnTimer = 1.5;
+      }
+    }
+    respectObstacles(state, boar);
+  }
+  return rammed;
 }
 
 /**

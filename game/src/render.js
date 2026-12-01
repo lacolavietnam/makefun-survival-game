@@ -1,8 +1,10 @@
 // Mosslight Hollow — the painter. Everything the player sees of the world is
 // procedural canvas work in one moss-and-ember palette: five grounds with
-// their own detail, a shining pond, tiered pines, the fire's breathing light,
-// rain, drifting cloud shadows, and the red claw-marks at the screen's edge
-// that point at wolves you cannot see yet.
+// their own detail, a shining pond, tiered pines, sparkshard crystals, the
+// fire's breathing light, the beacon's great beam sweeping the night sky,
+// rain, fog, storm lightning, drifting cloud shadows, a warm grade at dawn
+// and dusk, and the red claw-marks at the screen's edge that point at wolves
+// you cannot see yet.
 import {
   CLEARING, LIGHT_RADIUS, NIGHT_AT, WORLD_HEIGHT, WORLD_WIDTH,
 } from './config.js';
@@ -113,6 +115,16 @@ export function createRenderer(canvas) {
       ctx.beginPath();
       ctx.ellipse(px, py, 5 + h * 7, 3 + h * 4, h * 2, 0, Math.PI * 2);
       ctx.fill();
+      // A glint of raw shard-dust in the stone country.
+      if (h > 0.9) {
+        ctx.fillStyle = 'rgba(168,230,255,0.5)';
+        ctx.beginPath();
+        ctx.moveTo(px + 10, py - 6);
+        ctx.lineTo(px + 13, py + 1);
+        ctx.lineTo(px + 7, py + 1);
+        ctx.closePath();
+        ctx.fill();
+      }
       return;
     }
     if (biome === 'mire') {
@@ -363,6 +375,52 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** Sparkshard crystals: a fan of pale-blue blades out of the stone. */
+  function drawCrystal(node, time, night) {
+    const s = toScreen(node.x, node.y);
+    const k = node.scale;
+    const pulse = 0.65 + 0.35 * Math.sin(time * 1.8 + node.sway);
+    if (night || !node.active) {
+      const g = ctx.createRadialGradient(s.x, s.y - 16, 2, s.x, s.y - 16, 52);
+      g.addColorStop(0, `rgba(140,220,255,${(node.active ? 0.3 : 0.1) * pulse})`);
+      g.addColorStop(1, 'rgba(140,220,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y - 16, 52, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y + 4, 22 * k, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (!node.active) {
+      ctx.fillStyle = '#5f6a72';
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y, 14 * k, 6 * k, 0, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    const blades = [[-13, 26, -0.35], [-4, 38, -0.1], [5, 31, 0.15], [13, 21, 0.4]];
+    for (const [dx, h, lean] of blades) {
+      const topX = s.x + dx * k + lean * h * k;
+      const topY = s.y - h * k;
+      ctx.fillStyle = '#8fd4f2';
+      ctx.beginPath();
+      ctx.moveTo(s.x + dx * k - 5 * k, s.y + 2);
+      ctx.lineTo(topX, topY);
+      ctx.lineTo(s.x + dx * k + 5 * k, s.y + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(235,250,255,0.75)';
+      ctx.beginPath();
+      ctx.moveTo(s.x + dx * k - 1.5 * k, s.y);
+      ctx.lineTo(topX, topY);
+      ctx.lineTo(s.x + dx * k + 1.5 * k, s.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
   function drawCampfire(struct, time) {
     const s = toScreen(struct.x, struct.y);
     ctx.fillStyle = '#6d6f75';
@@ -506,6 +564,103 @@ export function createRenderer(canvas) {
     }
   }
 
+  /**
+   * The Signal Beacon: a stone cairn, a mast taller than the pines are wide,
+   * and a crown of sparkshards. Dark, it waits; lit, it throws a beam that
+   * sweeps the whole sky — the one light in the hollow meant to be seen.
+   */
+  function drawBeacon(struct, time) {
+    const s = toScreen(struct.x, struct.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y + 8, 34, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // The cairn.
+    ctx.fillStyle = '#787d85';
+    ctx.beginPath();
+    ctx.moveTo(s.x - 26, s.y + 8);
+    ctx.lineTo(s.x - 10, s.y - 14);
+    ctx.lineTo(s.x + 12, s.y - 14);
+    ctx.lineTo(s.x + 26, s.y + 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#9aa0a8';
+    ctx.beginPath();
+    ctx.ellipse(s.x - 8, s.y - 2, 7, 4.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(s.x + 9, s.y + 2, 8, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // The mast and its crossbar.
+    ctx.strokeStyle = '#5d4126';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y - 10);
+    ctx.lineTo(s.x, s.y - 108);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(s.x - 17, s.y - 88);
+    ctx.lineTo(s.x + 17, s.y - 88);
+    ctx.stroke();
+    // Guy ropes to two pegs.
+    ctx.strokeStyle = 'rgba(60,44,26,0.8)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y - 96);
+    ctx.lineTo(s.x - 34, s.y + 6);
+    ctx.moveTo(s.x, s.y - 96);
+    ctx.lineTo(s.x + 34, s.y + 6);
+    ctx.stroke();
+    // The shard crown: dark glass by day, a small sun when lit.
+    const pulse = 0.7 + 0.3 * Math.sin(time * 2.4 + struct.flicker);
+    if (struct.lit) {
+      const g = ctx.createRadialGradient(s.x, s.y - 116, 2, s.x, s.y - 116, 66);
+      g.addColorStop(0, `rgba(190,235,255,${0.75 * pulse})`);
+      g.addColorStop(1, 'rgba(190,235,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y - 116, 66, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = struct.lit ? '#dff4ff' : '#5d7d8c';
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y - 128);
+    ctx.lineTo(s.x + 8, s.y - 112);
+    ctx.lineTo(s.x + 3, s.y - 104);
+    ctx.lineTo(s.x - 4, s.y - 105);
+    ctx.lineTo(s.x - 8, s.y - 113);
+    ctx.closePath();
+    ctx.fill();
+    if (struct.lit) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y - 116, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /** The beacon's beam, painted over the darkness: a slow lighthouse sweep. */
+  function drawBeaconBeam(s) {
+    for (const struct of s.structures) {
+      if (struct.type !== 'beacon' || !struct.lit) continue;
+      const pos = toScreen(struct.x, struct.y - 116);
+      const angle = s.time * 0.45 + struct.flicker;
+      for (const dir of [0, Math.PI]) {
+        const a = angle + dir;
+        const len = Math.max(canvas.width, canvas.height) * 1.2;
+        const grad = ctx.createLinearGradient(pos.x, pos.y, pos.x + Math.cos(a) * len, pos.y + Math.sin(a) * len);
+        grad.addColorStop(0, 'rgba(190,235,255,0.34)');
+        grad.addColorStop(1, 'rgba(190,235,255,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y);
+        ctx.lineTo(pos.x + Math.cos(a - 0.055) * len, pos.y + Math.sin(a - 0.055) * len);
+        ctx.lineTo(pos.x + Math.cos(a + 0.055) * len, pos.y + Math.sin(a + 0.055) * len);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
   // ---- the living ---------------------------------------------------------
 
   function drawRabbit(rabbit, time) {
@@ -538,6 +693,75 @@ export function createRenderer(canvas) {
     ctx.fill();
     ctx.restore();
     void time;
+  }
+
+  /** The Thornback: bulk, bristles and tusks; it shakes when it means to charge. */
+  function drawBoar(boar, time) {
+    const s = toScreen(boar.x, boar.y);
+    const facing = boar.prevX !== undefined && boar.x >= boar.prevX ? 1 : -1;
+    const shake = boar.mode === 'windup' ? Math.sin(time * 46) * 1.6 : 0;
+    ctx.save();
+    ctx.translate(s.x + shake, s.y);
+    ctx.scale(facing, 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 13, 24, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const coat = boar.mode === 'charge' ? '#5d4630' : '#6e5638';
+    ctx.fillStyle = coat;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 27, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // The bristle ridge along the spine — the "thornback".
+    ctx.strokeStyle = '#3f2f1e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 7; i += 1) {
+      const bx = -20 + i * 6.5;
+      ctx.moveTo(bx, -12);
+      ctx.lineTo(bx + 2, -21 - (i % 2) * 3);
+    }
+    ctx.stroke();
+    // Head and snout, low and heavy.
+    ctx.fillStyle = coat;
+    ctx.beginPath();
+    ctx.ellipse(24, 2, 13, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8a6b4a';
+    ctx.beginPath();
+    ctx.ellipse(35, 5, 6.5, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tusks: two pale crescents curving up from the jaw.
+    ctx.strokeStyle = '#efe6cf';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(29, 8, 7, Math.PI * 1.15, Math.PI * 1.75);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(24, 9, 6, Math.PI * 1.2, Math.PI * 1.8);
+    ctx.stroke();
+    // A red eye when it has your scent.
+    ctx.fillStyle = boar.mode === 'graze' ? '#2a2016' : '#ff4530';
+    ctx.beginPath();
+    ctx.arc(26, -2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    // Short legs, trotting when it charges.
+    ctx.strokeStyle = '#4c3823';
+    ctx.lineWidth = 5;
+    const trot = boar.mode === 'charge' ? Math.sin(time * 22 + boar.phase) * 5 : 0;
+    ctx.beginPath();
+    ctx.moveTo(-16, 10);
+    ctx.lineTo(-16 + trot, 18);
+    ctx.moveTo(14, 10);
+    ctx.lineTo(14 - trot, 18);
+    ctx.stroke();
+    ctx.restore();
+    if (boar.hp < boar.maxHp) {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(s.x - 22, s.y - 40, 44, 5);
+      ctx.fillStyle = '#e8912e';
+      ctx.fillRect(s.x - 22, s.y - 40, (44 * boar.hp) / boar.maxHp, 5);
+    }
   }
 
   function drawWolf(wolf, time) {
@@ -741,10 +965,11 @@ export function createRenderer(canvas) {
 
   function drawRain(s) {
     if (s.rain <= 0) return;
-    ctx.strokeStyle = 'rgba(185,205,235,0.4)';
+    const drops = s.weather === 'storm' ? 120 : 70;
+    ctx.strokeStyle = s.weather === 'storm' ? 'rgba(185,205,235,0.55)' : 'rgba(185,205,235,0.4)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let i = 0; i < 70; i += 1) {
+    for (let i = 0; i < drops; i += 1) {
       const x = (tileHash(i, Math.floor(s.time * 3)) * canvas.width + s.time * 46) % canvas.width;
       const y = (tileHash(i, 7) * canvas.height + s.time * 540) % canvas.height;
       ctx.moveTo(x, y);
@@ -761,6 +986,38 @@ export function createRenderer(canvas) {
       const y = tileHash(91, i) * canvas.height;
       ctx.beginPath();
       ctx.ellipse(x, y, 190 + i * 50, 62 + i * 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /** The grade: dawn and dusk wash the world amber; deep night cools it blue. */
+  function drawGrade(s) {
+    const t = s.timeOfDay;
+    let tint = null;
+    let alpha = 0;
+    if (t < 0.14) { tint = '255,170,80'; alpha = 0.13 * (1 - t / 0.14); } // dawn gold
+    else if (t >= 0.5 && t < NIGHT_AT) { tint = '255,130,50'; alpha = 0.16 * ((t - 0.5) / (NIGHT_AT - 0.5)); } // dusk ember
+    else if (t >= NIGHT_AT) { tint = '40,70,180'; alpha = 0.1; } // night blue
+    if (!tint || alpha <= 0.004) return;
+    const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    g.addColorStop(0, `rgba(${tint},${alpha})`);
+    g.addColorStop(1, `rgba(${tint},${alpha * 0.35})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  /** Fog: a pale blanket that swallows the far trees and shortens the world. */
+  function drawFog(s) {
+    if (s.fog <= 0.02) return;
+    ctx.fillStyle = `rgba(196,206,198,${0.34 * s.fog})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // Drifting banks, slower and lower than the cloud shadows.
+    ctx.fillStyle = `rgba(210,218,210,${0.16 * s.fog})`;
+    for (let i = 0; i < 4; i += 1) {
+      const x = ((tileHash(i, 55) * (canvas.width + 600) + s.time * (5 + i * 2)) % (canvas.width + 600)) - 300;
+      const y = tileHash(55, i) * canvas.height;
+      ctx.beginPath();
+      ctx.ellipse(x, y, 260 + i * 40, 54 + i * 12, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -791,16 +1048,19 @@ export function createRenderer(canvas) {
     lightCtx.globalCompositeOperation = 'destination-out';
     const holes = [];
     const pp = toScreen(p.x, p.y);
-    holes.push({ x: pp.x, y: pp.y, r: 128 });
+    // Fog eats light: every hole shrinks while the mist is up.
+    const fogShrink = 1 - 0.35 * (s.fog ?? 0);
+    holes.push({ x: pp.x, y: pp.y, r: 128 * fogShrink });
     for (const struct of s.structures) {
       if (!struct.lit) continue;
       const pos = toScreen(struct.x, struct.y);
-      const r = (LIGHT_RADIUS[struct.type] ?? 90) * (1 + Math.sin(s.time * 9 + struct.flicker) * 0.02);
-      holes.push({ x: pos.x, y: pos.y - 10, r });
+      const lift = struct.type === 'beacon' ? 116 : 10;
+      const r = (LIGHT_RADIUS[struct.type] ?? 90) * (1 + Math.sin(s.time * 9 + struct.flicker) * 0.02) * fogShrink;
+      holes.push({ x: pos.x, y: pos.y - lift, r });
     }
     if (isNight(s)) {
       for (const node of s.nodes) {
-        if (node.type !== 'shroom' || !node.active) continue;
+        if ((node.type !== 'shroom' && node.type !== 'crystal') || !node.active) continue;
         const pos = toScreen(node.x, node.y);
         if (pos.x < -60 || pos.y < -60 || pos.x > canvas.width + 60 || pos.y > canvas.height + 60) continue;
         holes.push({ x: pos.x, y: pos.y - 10, r: 52 });
@@ -818,7 +1078,7 @@ export function createRenderer(canvas) {
     }
     ctx.drawImage(lightCanvas, 0, 0);
     // Stars prick through on clear nights.
-    if (isNight(s) && s.rain <= 0) {
+    if (isNight(s) && s.rain <= 0 && (s.fog ?? 0) < 0.3) {
       ctx.fillStyle = 'rgba(230,238,255,0.5)';
       for (let i = 0; i < 40; i += 1) {
         const x = tileHash(i, 123) * canvas.width;
@@ -872,7 +1132,8 @@ export function createRenderer(canvas) {
           : node.type === 'rock' ? drawRock(node)
             : node.type === 'bush' ? drawBush(node, time)
               : node.type === 'flax' ? drawFlax(node, time)
-                : drawShroom(node, time, isNight(s))),
+                : node.type === 'crystal' ? drawCrystal(node, time, isNight(s))
+                  : drawShroom(node, time, isNight(s))),
       });
     }
     for (const struct of s.structures) {
@@ -882,10 +1143,12 @@ export function createRenderer(canvas) {
           : struct.type === 'torch' ? drawTorch(struct, time)
             : struct.type === 'fence' ? drawFence(struct)
               : struct.type === 'shelter' ? drawShelter(struct)
-                : drawSnare(struct)),
+                : struct.type === 'beacon' ? drawBeacon(struct, time)
+                  : drawSnare(struct)),
       });
     }
     for (const rabbit of s.rabbits) drawables.push({ y: rabbit.y, draw: () => drawRabbit(rabbit, time) });
+    for (const boar of s.boars) drawables.push({ y: boar.y, draw: () => drawBoar(boar, time) });
     for (const wolf of s.wolves) drawables.push({ y: wolf.y, draw: () => drawWolf(wolf, time) });
     drawables.push({ y: s.player.y, draw: () => drawPlayer(s, time) });
     drawables.sort((a, b) => a.y - b.y);
@@ -893,8 +1156,16 @@ export function createRenderer(canvas) {
     drawParticles(s);
     drawCloudShadows(s, daylightFactor(s));
     drawLighting(s);
+    drawBeaconBeam(s);
+    drawGrade(s);
+    drawFog(s);
     drawAmbientLife(s);
     drawRain(s);
+    // The storm's punctuation: a white sheet that lives for a breath.
+    if (s.lightning > 0.02) {
+      ctx.fillStyle = `rgba(235,242,255,${0.5 * s.lightning})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     drawFloaters(s);
     drawDangerArrows(s);
     state = null;

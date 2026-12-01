@@ -6,6 +6,8 @@ export const ACTION_PAUSE = 2;
 export const ACTION_EAT = 4;
 export const ACTION_BUILD_MENU = 8;
 export const ACTION_COOK = 16;
+export const ACTION_DRINK = 32;
+export const ACTION_CONTINUE = 64;
 
 const DIRECTION_KEYS = {
   KeyW: [0, -1], ArrowUp: [0, -1],
@@ -13,7 +15,7 @@ const DIRECTION_KEYS = {
   KeyA: [-1, 0], ArrowLeft: [-1, 0],
   KeyD: [1, 0], ArrowRight: [1, 0],
 };
-const CHOICE_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7'];
+const CHOICE_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
 
 export function createInput(canvas) {
   const held = new Set();
@@ -65,6 +67,8 @@ export function createInput(canvas) {
     if (tapped.has('KeyQ')) actions |= ACTION_EAT;
     if (tapped.has('KeyB')) actions |= ACTION_BUILD_MENU;
     if (tapped.has('KeyF')) actions |= ACTION_COOK;
+    if (tapped.has('KeyR')) actions |= ACTION_DRINK;
+    if (tapped.has('KeyC')) actions |= ACTION_CONTINUE;
     tapped.clear();
     return actions;
   }
@@ -74,7 +78,7 @@ export function createInput(canvas) {
     return held.has('KeyE');
   }
 
-  /** A build-menu number (1-7) tapped since the last call, or 0 when none. */
+  /** A build-menu number (1-8) tapped since the last call, or 0 when none. */
   function takeChoice() {
     for (const code of CHOICE_KEYS) {
       if (tapped.has(code)) {

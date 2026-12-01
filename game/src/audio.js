@@ -1,6 +1,8 @@
 // Mosslight Hollow — every sound is a small WebAudio recipe, no audio files:
-// a hatchet's knock, a berry's pop, the pack's growl and the long howl that
-// opens each night. The night drone is two detuned sines faded with the dark.
+// a hatchet's knock, a berry's pop, the pack's growl, the long howl that
+// opens each night, the bright chime of a quest errand closing, a gulp at
+// the pond, and the storm's far thunder. The night drone is two detuned
+// sines faded with the dark.
 export function createAudio() {
   let ctx = null;
   let bus = null;
@@ -79,6 +81,17 @@ export function createAudio() {
     daybreak() { tone(392, 0.3, 'sine', 0.16); tone(523, 0.34, 'sine', 0.16, null, 0.15); tone(659, 0.5, 'sine', 0.14, null, 0.3); },
     victory() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.42, 'triangle', 0.16, null, i * 0.14)); },
     caught() { tone(880, 0.1, 'triangle', 0.16, 660); },
+    // An errand closed: two bright notes and a shimmer above them.
+    quest() { tone(784, 0.16, 'triangle', 0.18); tone(1047, 0.24, 'triangle', 0.18, null, 0.1); tone(1568, 0.3, 'sine', 0.08, null, 0.16); },
+    // The beacon catches: a flare's rising whoosh into a held, hopeful chord.
+    beacon() { noiseBurst(0.5, 0.16, 2400); tone(262, 0.7, 'triangle', 0.14, 523); tone(392, 0.7, 'triangle', 0.1, 784, 0.12); },
+    // A gulp at the pond: two low swallows and a splash.
+    drink() { tone(300, 0.1, 'sine', 0.16, 190); tone(340, 0.1, 'sine', 0.14, 210, 0.13); noiseBurst(0.12, 0.1, 900, 0.02); },
+    // The Thornback's squeal when it is struck, and its heavy snort of warning.
+    squeal() { tone(620, 0.28, 'sawtooth', 0.12, 1180); },
+    snort() { noiseBurst(0.18, 0.2, 420); tone(120, 0.16, 'square', 0.08, 70); },
+    // Far thunder: a long low rumble that arrives after the flash.
+    thunder() { noiseBurst(1.4, 0.22, 160); tone(48, 1.2, 'sine', 0.16, 34); },
   };
 
   /** The night drone: started once, its gain follows how deep the dark is. */

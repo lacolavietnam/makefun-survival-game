@@ -8,8 +8,8 @@ import { tileHash } from './random.js';
 export const BIOME = {
   MEADOW: 'meadow', // the heart: pale moss, flowers, the waking clearing
   PINEWOOD: 'pinewood', // north and west: dense dark pines
-  BOULDERFIELD: 'boulderfield', // east: grey stone country
-  MIRE: 'mire', // south-west: mud, reeds and the pond
+  BOULDERFIELD: 'boulderfield', // east: grey stone country, sparkshard crystals
+  MIRE: 'mire', // south-west: mud, reeds and the pond you drink from
   GROVE: 'grove', // south-east: glowcap mushrooms under pale trees
 };
 
@@ -26,6 +26,18 @@ function insideEllipse(x, y, e) {
 /** Is this point open water? Feet and paws both stop at the shore. */
 export function isWater(x, y) {
   return insideEllipse(x, y, POND);
+}
+
+/**
+ * Can the traveller drink here? True when open water lies within an arm's
+ * reach in any direction — the shore of the pond, all the way round.
+ */
+export function nearWater(x, y) {
+  for (let i = 0; i < 10; i += 1) {
+    const a = (i / 10) * Math.PI * 2;
+    if (isWater(x + Math.cos(a) * 44, y + Math.sin(a) * 44)) return true;
+  }
+  return false;
 }
 
 /** The mire is the boggy ring around the pond, a little wider than the water. */
@@ -67,4 +79,5 @@ export const NODE_DENSITY = {
   bush: { meadow: 1.3, pinewood: 0.8, boulderfield: 0.3, mire: 1.0, grove: 0.9 },
   flax: { meadow: 1.4, pinewood: 0.3, boulderfield: 0.2, mire: 1.5, grove: 0.5 },
   shroom: { meadow: 0.15, pinewood: 0.7, boulderfield: 0.05, mire: 0.6, grove: 2.4 },
+  crystal: { meadow: 0.05, pinewood: 0.2, boulderfield: 2.3, mire: 0.1, grove: 0.9 },
 };

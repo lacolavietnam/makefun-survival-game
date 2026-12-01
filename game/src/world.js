@@ -1,19 +1,21 @@
 // Mosslight Hollow — the world itself: the seeded layout of pines, boulders,
-// berry bushes, flax and glowcaps across five grounds; the day dial and the
-// weather; and the rules that run every tick — work, strike, build, cook,
-// eat, hunger, mending, and the long count of nights to endure.
+// berry bushes, flax, glowcaps and sparkshard crystals across five grounds;
+// the day dial and the weather; the beacon quest chain; and the rules that
+// run every tick — work, strike, build, cook, eat, drink, hunger, thirst,
+// warmth, mending, and the long count of nights to endure.
 import {
-  CLEARING, DAY_SECONDS, DAWN_AT, DUSK_AT, FOODS, LIGHT_RADIUS, NIGHT_AT,
+  BEACON, CLEARING, DAY_SECONDS, DAWN_AT, DUSK_AT, FOODS, LIGHT_RADIUS, NIGHT_AT,
   NIGHTS_TO_WIN, NODE_RESPAWN_SECONDS, NODE_YIELD, PLAYER, STEW_COST,
   WEATHER, WORLD_HEIGHT, WORLD_WIDTH, WOLF,
 } from './config.js';
-import { biomeAt, isWater, NODE_DENSITY } from './biomes.js';
+import { biomeAt, isWater, nearWater, NODE_DENSITY } from './biomes.js';
 import { buildEntry, canAfford, payCost, alreadyCarries } from './crafting.js';
 import { createPlayer, movePlayer } from './player.js';
-import { createEffects, burst, ember, floater, addShake, updateEffects } from './effects.js';
+import { createEffects, burst, dustPuff, ember, floater, questSparkle, addShake, updateEffects } from './effects.js';
 import {
-  createAmbient, directSpawns, distanceBetween, tendRabbits, updateAmbient, updateWolves,
+  createAmbient, directSpawns, distanceBetween, tendBoars, tendRabbits, updateAmbient, updateWolves,
 } from './creatures.js';
+import { advanceQuest, createQuest } from './quests.js';
 
 export const EVENT_OVER = 1;
 export const EVENT_GATHER = 2;
@@ -28,6 +30,11 @@ export const EVENT_HOWL = 512;
 export const EVENT_WIN = 1024;
 export const EVENT_SNARE = 2048;
 export const EVENT_EAT = 4096;
+export const EVENT_QUEST = 8192;
+export const EVENT_DRINK = 16384;
+export const EVENT_BEACON_LIT = 32768;
+export const EVENT_THUNDER = 65536;
+export const EVENT_RAM = 131072;
 
 export function isNight(state) {
   return state.timeOfDay >= NIGHT_AT;
@@ -64,7 +71,7 @@ export function playerNearFire(state) {
   );
 }
 
-const NODE_TARGET = { pine: 42, rock: 24, bush: 18, flax: 16, shroom: 15 };
+const NODE_TARGET = { pine: 42, rock: 24, bush: 18, flax: 16, shroom: 15, crystal: 11 };
 
 /**
  * Grow the hollow: scatter each node kind where its biome density says it
@@ -105,19 +112,25 @@ export function createWorld(random) {
     day: 1,
     timeOfDay: 0.05,
     player: null,
-    inventory: { wood: 0, stone: 0, berry: 0, fiber: 0, mushroom: 0, meat: 0, stew: 0 },
+    inventory: { wood: 0, stone: 0, berry: 0, fiber: 0, mushroom: 0, meat: 0, stew: 0, shard: 0 },
     structures: [],
     nodes: [],
     wolves: [],
     rabbits: [],
+    boars: [],
     ambient: null,
     effects,
     messages: [],
+    weather: 'clear', // clear | rain | fog | storm
     rain: 0,
+    fog: 0,
+    lightning: 0, // 0..1 flash, decays fast; the renderer paints it
+    lightningTimer: 7,
     weatherTimer: 16,
     spawnTimer: 3,
     rabbitTimer: 0,
-    stats: { gathered: 0, built: 0, cooked: 0, wolvesDown: 0, snared: 0, nightsSurvived: 0 },
+    quest: createQuest(),
+    stats: { gathered: 0, built: 0, cooked: 0, wolvesDown: 0, snared: 0, nightsSurvived: 0, shardsGathered: 0, boarsDown: 0 },
     over: false,
     won: false,
   };
@@ -131,16 +144,22 @@ export function createWorld(random) {
     state.time = 0;
     state.day = 1;
     state.timeOfDay = 0.05;
-    state.inventory = { wood: 0, stone: 0, berry: 0, fiber: 0, mushroom: 0, meat: 0, stew: 0 };
+    state.inventory = { wood: 0, stone: 0, berry: 0, fiber: 0, mushroom: 0, meat: 0, stew: 0, shard: 0 };
     state.structures = [];
     state.wolves = [];
     state.rabbits = [];
+    state.boars = [];
     state.messages = [];
+    state.weather = 'clear';
     state.rain = 0;
+    state.fog = 0;
+    state.lightning = 0;
+    state.lightningTimer = 7;
     state.weatherTimer = 16;
     state.spawnTimer = 3;
     state.rabbitTimer = 0;
-    state.stats = { gathered: 0, built: 0, cooked: 0, wolvesDown: 0, snared: 0, nightsSurvived: 0 };
+    state.quest = createQuest();
+    state.stats = { gathered: 0, built: 0, cooked: 0, wolvesDown: 0, snared: 0, nightsSurvived: 0, shardsGathered: 0, boarsDown: 0 };
     state.over = false;
     state.won = false;
     state.player = createPlayer();
@@ -149,7 +168,7 @@ export function createWorld(random) {
     effects.floaters = [];
     effects.shake = 0;
     scatterNodes(random, state);
-    addMessage('Day 1 — gather wood and stone before dark. Endure 7 nights.');
+    addMessage('Day 1 — gather wood and stone before dark. Two ways out: 7 nights, or the beacon.');
   }
 
   /** The nearest workable node inside reach, or null. */
@@ -172,10 +191,12 @@ export function createWorld(random) {
     const spec = NODE_YIELD[node.type];
     state.inventory[spec.gives] += spec.amount;
     state.stats.gathered += 1;
+    if (spec.gives === 'shard') state.stats.shardsGathered += spec.amount;
     burst(effects, random, node.x, node.y - 16, spec.tint, 13, 95);
     floater(effects, node.x, node.y - 44, `+${spec.amount} ${spec.gives}`, '#ffe9b0');
     if (node.type === 'bush') addMessage('Mossberries — press Q to eat, or cook them into stew (F at a fire)');
     if (node.type === 'shroom') addMessage('Glowcaps — eat for health, or cook with a berry into stew');
+    if (node.type === 'crystal') addMessage(`Sparkshard! ${Math.min(state.stats.shardsGathered, BEACON.shardsNeeded)}/${BEACON.shardsNeeded} toward the beacon`);
     node.active = false;
     node.respawn = NODE_RESPAWN_SECONDS;
     node.hits = node.maxHits;
@@ -233,6 +254,23 @@ export function createWorld(random) {
         events |= EVENT_WOLF_DOWN;
       }
     }
+    for (const boar of state.boars) {
+      if (boar.dead || !inArc(boar)) continue;
+      boar.hp -= damage;
+      boar.mode = 'windup'; // a struck boar answers at once
+      boar.windup = Math.min(boar.windup || 0.3, 0.3);
+      burst(effects, random, boar.x, boar.y, '#c9a06a', 9, 110);
+      floater(effects, boar.x, boar.y - 34, `-${damage}`, '#ffd9a0');
+      events |= EVENT_HIT;
+      if (boar.hp <= 0) {
+        boar.dead = true;
+        state.stats.boarsDown += 1;
+        state.inventory.meat += 2;
+        burst(effects, random, boar.x, boar.y, '#e8e2d2', 14, 95);
+        floater(effects, boar.x, boar.y - 40, '+2 meat', '#ffe9b0');
+        addMessage('The Thornback falls — two good cuts of meat');
+      }
+    }
     for (const rabbit of state.rabbits) {
       if (rabbit.dead || !inArc({ ...rabbit, radius: 12 })) continue;
       rabbit.dead = true;
@@ -268,7 +306,7 @@ export function createWorld(random) {
     payCost(state.inventory, entry.cost);
     state.structures.push({
       type: id, x: px, y: py,
-      lit: id === 'campfire' || id === 'torch',
+      lit: id === 'campfire' || id === 'torch', // the beacon is raised dark; F lights it
       flicker: random() * Math.PI * 2,
       armed: id === 'snare',
       hasMeat: false,
@@ -279,8 +317,36 @@ export function createWorld(random) {
     if (id === 'fence') addMessage('Stone fence — the pack cannot pass');
     if (id === 'shelter') addMessage('Shelter raised — mend in its lee');
     if (id === 'snare') addMessage('Snare set — rabbits beware');
+    if (id === 'beacon') addMessage('The Signal Beacon stands! At dusk, stand close and press F to light it');
     burst(effects, random, px, py - 10, '#ffb347', 12, 75);
     return EVENT_BUILD;
+  }
+
+  /** The beacon nearest the traveller, lit or not, or null. */
+  function beaconNear() {
+    const p = state.player;
+    return state.structures.find(
+      (s) => s.type === 'beacon' && distanceBetween(p.x, p.y, s.x, s.y) < 150,
+    ) ?? null;
+  }
+
+  /**
+   * F at a beacon lights the signal. It can only be lit from dusk onward —
+   * a flare in daylight calls nobody — and once lit it burns till dawn.
+   */
+  function tryLightBeacon() {
+    const beacon = beaconNear();
+    if (!beacon || beacon.lit) return 0;
+    if (state.timeOfDay < DUSK_AT) {
+      addMessage('Too bright to signal — light the beacon at dusk (F)');
+      return 0;
+    }
+    beacon.lit = true;
+    state.quest.beaconLitTonight = true;
+    questSparkle(effects, random, beacon.x, beacon.y - 90);
+    addShake(effects, 3);
+    addMessage('THE BEACON BURNS! Hold the light till dawn — the pack is coming');
+    return EVENT_BEACON_LIT;
   }
 
   function tryCook() {
@@ -318,6 +384,21 @@ export function createWorld(random) {
     return 0;
   }
 
+  /** R at the pond's shore: cupped hands, cold water, a full skin again. */
+  function tryDrink() {
+    const p = state.player;
+    if (p.thirst >= PLAYER.maxThirst - 1) return 0;
+    if (!nearWater(p.x, p.y)) {
+      if (p.thirst < 40) addMessage('No water here — the pond lies in the mire, south-west');
+      return 0;
+    }
+    p.thirst = PLAYER.maxThirst;
+    burst(effects, random, p.x, p.y - 6, '#7ec8ff', 12, 60, 220);
+    floater(effects, p.x, p.y - 36, 'drank deep', '#a8dcff');
+    addMessage('Cold pond water — thirst slaked');
+    return EVENT_DRINK;
+  }
+
   /** Sleeping meat in a sprung snare is gathered by walking up to it. */
   function tendSnares() {
     const p = state.player;
@@ -332,13 +413,72 @@ export function createWorld(random) {
     }
   }
 
+  /**
+   * The sky's moods: clear, rain, fog, storm. Rain soaks warmth away; fog
+   * closes the world in; a storm is rain with lightning for punctuation.
+   */
   function rollWeather(dt) {
+    // Fog thickens and thins toward its target; lightning just decays.
+    const fogTarget = state.weather === 'fog' ? 0.85 : 0;
+    state.fog += Math.max(-dt * 0.2, Math.min(dt * 0.2, fogTarget - state.fog));
+    state.lightning = Math.max(0, state.lightning - dt * 5);
+    if (state.weather === 'storm') {
+      state.lightningTimer -= dt;
+      if (state.lightningTimer <= 0) {
+        state.lightningTimer = 4 + random() * 9;
+        state.lightning = 1;
+      }
+    }
     state.weatherTimer -= dt;
     if (state.weatherTimer > 0) return;
     state.weatherTimer = WEATHER.checkEvery[0] + random() * (WEATHER.checkEvery[1] - WEATHER.checkEvery[0]);
-    const raining = state.rain > 0;
-    state.rain = raining ? 0 : (random() < WEATHER.rainChance ? 1 : 0);
-    if (state.rain > 0) addMessage('Rain — the hollow drips and glistens');
+    const roll = random();
+    const next = state.weather === 'clear'
+      ? (roll < WEATHER.rainChance ? (random() < WEATHER.stormChance ? 'storm' : 'rain')
+        : roll < WEATHER.rainChance + WEATHER.fogChance ? 'fog' : 'clear')
+      : (roll < 0.45 ? 'clear' : state.weather);
+    if (next !== state.weather) {
+      state.weather = next;
+      state.rain = next === 'rain' || next === 'storm' ? 1 : 0;
+      if (next === 'rain') addMessage('Rain — the hollow drips and glistens, and the cold soaks in');
+      if (next === 'storm') addMessage('A storm breaks over the hollow!');
+      if (next === 'fog') addMessage('Fog — the trees close in and the world shrinks');
+      if (next === 'clear' && state.timeOfDay < NIGHT_AT) addMessage('The sky clears over the hollow');
+    }
+  }
+
+  /** Hunger, thirst and warmth: three slow clocks, each with teeth at zero. */
+  function tendNeeds(dt) {
+    const p = state.player;
+    p.hunger = Math.max(0, p.hunger - PLAYER.hungerPerSecond * dt * (1 + (state.day - 1) * 0.04));
+    p.thirst = Math.max(0, p.thirst - PLAYER.thirstPerSecond * dt);
+    // Warmth: the night, the wet and the fog all pull it down; firelight and
+    // a shelter's lee push back hard; a clear day thaws a little.
+    const wet = state.weather === 'rain' || state.weather === 'storm';
+    let warmthRate = 0;
+    if (playerNearFire(state)) warmthRate += PLAYER.warmthNearFire;
+    else if (state.structures.some((s) => s.type === 'shelter' && distanceBetween(p.x, p.y, s.x, s.y) < 140)) {
+      warmthRate += PLAYER.warmthNearFire * 0.55;
+    } else {
+      if (isNight(state) || state.timeOfDay >= DUSK_AT) warmthRate -= PLAYER.warmthPerNightSecond;
+      if (wet) warmthRate -= PLAYER.warmthRainExtra;
+      if (state.weather === 'fog') warmthRate -= PLAYER.warmthFogExtra;
+      if (!isNight(state) && !wet && state.weather === 'clear') warmthRate += PLAYER.warmthInSun;
+    }
+    p.warmth = Math.max(0, Math.min(PLAYER.maxWarmth, p.warmth + warmthRate * dt));
+    const halfSecondTick = Math.floor(state.time * 2) !== Math.floor((state.time - dt) * 2);
+    if (p.hunger <= 0) {
+      p.hp -= PLAYER.starvePerSecond * dt;
+      if (halfSecondTick) addMessage('Starving! Eat something (Q)');
+    }
+    if (p.thirst <= 0) {
+      p.hp -= PLAYER.parchPerSecond * dt;
+      if (halfSecondTick) addMessage('Parched! Drink at the pond (R)');
+    }
+    if (p.warmth <= 0) {
+      p.hp -= PLAYER.chillPerSecond * dt;
+      if (halfSecondTick) addMessage('Freezing! Get to a fire');
+    }
   }
 
   function step(dt, input, demo = false) {
@@ -352,12 +492,20 @@ export function createWorld(random) {
       state.timeOfDay -= 1;
       state.day += 1;
       state.stats.nightsSurvived = state.day - 1;
+      // A beacon that burned at midnight and still burns at dawn was held.
+      if (state.quest.beaconLitTonight) {
+        state.quest.signalHeld = true;
+        state.quest.rescued = true;
+        state.won = true;
+        addMessage('Dawn — and on the ridge, lights answering yours. Rescue!');
+        return EVENT_WIN | EVENT_QUEST;
+      }
       if (state.day > NIGHTS_TO_WIN) {
         state.won = true;
         addMessage('Dawn of the eighth day — you walk out of the hollow!');
         return EVENT_WIN;
       }
-      addMessage(`Day ${state.day} — night ${state.day - 1} of ${NIGHTS_TO_WIN} endured`);
+      addMessage(`Day ${state.day} — night ${state.day - 1} of ${NIGHTS_TO_WIN} endured. The hollow remembers (saved)`);
       events |= EVENT_DAY;
     }
     if (before < DUSK_AT && state.timeOfDay >= DUSK_AT) addMessage('Dusk — raise a fire before dark (B)');
@@ -369,6 +517,11 @@ export function createWorld(random) {
     rollWeather(dt);
 
     movePlayer(p, dt, input.mx || 0, input.my || 0);
+    // Heel-dust: a soft puff every few steps while honestly walking.
+    if (p.moving && p.stepCycle > 52) {
+      p.stepCycle = 0;
+      dustPuff(effects, random, p.x, p.y + 10);
+    }
     p.swing = Math.max(0, p.swing - dt);
     p.strikeCooldown = Math.max(0, p.strikeCooldown - dt);
     p.workCooldown = Math.max(0, p.workCooldown - dt);
@@ -381,15 +534,11 @@ export function createWorld(random) {
     }
     if (input.strike) events |= tryStrike(input.strikeX ?? p.x + p.facing * 60, input.strikeY ?? p.y);
     if (input.build) events |= tryBuild(input.build);
-    if (input.cook) events |= tryCook();
+    if (input.cook) events |= (beaconNear() && !beaconNear().lit ? tryLightBeacon() : tryCook());
     if (input.eat) events |= tryEat();
+    if (input.drink) events |= tryDrink();
 
-    // Hunger always drains; an empty belly starts on health instead.
-    p.hunger = Math.max(0, p.hunger - PLAYER.hungerPerSecond * dt * (1 + (state.day - 1) * 0.04));
-    if (p.hunger <= 0) {
-      p.hp -= PLAYER.starvePerSecond * dt;
-      if (Math.floor(state.time * 2) !== Math.floor((state.time - dt) * 2)) addMessage('Starving! Eat something (Q)');
-    }
+    tendNeeds(dt);
     // Firelight and a shelter's lee mend the traveller.
     const mending = playerNearFire(state)
       || state.structures.some((s) => s.type === 'shelter' && distanceBetween(p.x, p.y, s.x, s.y) < 140);
@@ -399,17 +548,31 @@ export function createWorld(random) {
 
     directSpawns(state, dt, random);
     tendRabbits(state, dt, random);
+    if (tendBoars(state, dt, random)) {
+      events |= EVENT_RAM;
+      addShake(effects, 6);
+    }
     const outcome = updateWolves(state, dt);
     if (outcome.bitten) {
       events |= EVENT_BITE;
       addShake(effects, 5);
     }
     state.wolves = state.wolves.filter((w) => !w.dead);
+    state.boars = state.boars.filter((b) => !b.dead);
     tendSnares();
 
-    // Fires breathe out embers.
+    // The quest chain re-reads the world; a closed step is celebrated.
+    const closed = advanceQuest(state);
+    if (closed) {
+      events |= EVENT_QUEST;
+      questSparkle(effects, random, p.x, p.y - 20);
+      addMessage(`Errand done — ${closed.title}. ${state.quest.stepIndex >= 4 ? 'The chain is complete!' : 'The way out draws closer'}`);
+    }
+
+    // Fires breathe out embers; the lit beacon breathes more, and higher.
     for (const s of state.structures) {
       if (s.lit && random() < dt * 7) ember(effects, random, s.x, s.y - 12);
+      if (s.type === 'beacon' && s.lit && random() < dt * 10) ember(effects, random, s.x, s.y - 118);
     }
     for (const node of state.nodes) {
       if (!node.active) {

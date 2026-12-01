@@ -1,11 +1,11 @@
-// Mosslight Hollow — the four staged scenes behind ?shot=cover|craft|night|base.
+// Mosslight Hollow — the four staged scenes behind ?shot=cover|quest|night|base.
 // Each starts from a fresh seeded world, plays the real rules forward a few
 // seconds so the hollow settles, then arranges the honest furniture of that
-// moment (a stocked pack, a raised base, a circling pack) the way real play
-// leaves it. Same seed, same frame, every time.
+// moment (a stocked pack, a raised camp, a beacon dark and a beacon burning)
+// the way real play leaves it. Same seed, same frame, every time.
 import { CLEARING, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { burst } from './effects.js';
+import { burst, questSparkle } from './effects.js';
 import { SCREEN_PLAY } from './hud.js';
 
 const stageRandom = createRandom(20261201);
@@ -57,6 +57,21 @@ function placeRabbit(world, x, y) {
   });
 }
 
+/** A Thornback of the world's own shape, grazing where the scene needs it. */
+function placeBoar(world, x, y, mode = 'graze') {
+  world.state.boars.push({
+    x, y, hp: 46, maxHp: 46, radius: 19,
+    mode, dir: 0.4, turnTimer: 2, windup: 0.5, chargeTime: 0, chargeAngle: 0,
+    ramTimer: 0, dead: false, phase: stageRandom() * Math.PI * 2, prevX: x - 4, prevY: y,
+  });
+}
+
+/** Mark the quest chain's first errands done, the way real play leaves them. */
+function questProgress(world, steps, shards) {
+  world.state.quest.stepIndex = steps;
+  world.state.stats.shardsGathered = shards;
+}
+
 /** Walk the traveller to a pine near the clearing and set them mid-chop. */
 function midChop(world) {
   const p = world.state.player;
@@ -84,23 +99,31 @@ function midChop(world) {
 
 /**
  * Set `world` to the named scene; returns what the HUD needs to draw over it.
- * cover: morning, mid-chop, camp raised, a wolf watching from the trees.
- * craft: dusk, the build menu open over a stocked pack and a lit fire.
- * night: the third night — the pack and the Ashmane at the firelight's edge.
- * base: dawn of day 4, a fenced camp, three night-pips filled.
+ * cover: morning, mid-chop, camp raised, quest panel open on errand one, a
+ *        Thornback grazing at the meadow's edge.
+ * quest: dusk in the stone country — sparkshard crystals, the beacon newly
+ *        raised and still dark, the build menu open on its glowing row.
+ * night: the signal night — the beacon burning with its beam sweeping, the
+ *        pack and the Ashmane at the firelight's edge.
+ * base: dawn of day 5, a fenced camp under a lit beacon, three pips filled,
+ *        the chain one errand from done.
  */
 export function stageShot(name, world) {
   world.reset();
   const p = world.state.player;
-  if (name === 'craft') {
+  if (name === 'quest') {
     settle(world, 4);
     p.x = CLEARING.x - 30;
     p.y = CLEARING.y + 6;
     raiseCamp(world, CLEARING.x, CLEARING.y);
-    world.state.inventory = { wood: 14, stone: 11, berry: 5, fiber: 6, mushroom: 3, meat: 1, stew: 1 };
+    place(world, 'beacon', CLEARING.x + 210, CLEARING.y - 120);
+    world.state.inventory = { wood: 9, stone: 7, berry: 5, fiber: 6, mushroom: 3, meat: 1, stew: 1, shard: 2 };
     p.hasSpear = true;
+    p.thirst = 64;
+    p.warmth = 78;
+    questProgress(world, 2, 7);
+    world.state.stats.built = 6;
     world.state.timeOfDay = 0.6;
-    world.state.stats.built = 5;
     return { screen: SCREEN_PLAY, best: 0, buildMenuOpen: true };
   }
   if (name === 'night') {
@@ -108,13 +131,18 @@ export function stageShot(name, world) {
     p.x = CLEARING.x + 6;
     p.y = CLEARING.y + 16;
     raiseCamp(world, CLEARING.x, CLEARING.y);
+    place(world, 'beacon', CLEARING.x + 196, CLEARING.y - 96, { lit: true });
     p.hasSpear = true;
     p.hasAxe = true;
-    world.state.inventory = { wood: 7, stone: 5, berry: 3, fiber: 2, mushroom: 2, meat: 1, stew: 1 };
+    world.state.inventory = { wood: 7, stone: 5, berry: 3, fiber: 2, mushroom: 2, meat: 1, stew: 1, shard: 0 };
+    p.thirst = 58;
+    p.warmth = 44;
     world.state.day = 3;
     world.state.stats.nightsSurvived = 2;
-    world.state.stats.gathered = 11;
-    world.state.stats.built = 6;
+    world.state.stats.gathered = 14;
+    world.state.stats.built = 7;
+    questProgress(world, 3, 6);
+    world.state.quest.beaconLitTonight = true;
     world.state.timeOfDay = 0.8;
     const fx = CLEARING.x + 84;
     const fy = CLEARING.y + 38;
@@ -131,33 +159,43 @@ export function stageShot(name, world) {
     raiseCamp(world, CLEARING.x, CLEARING.y);
     place(world, 'torch', CLEARING.x + 176, CLEARING.y + 66);
     place(world, 'fence', CLEARING.x - 52, CLEARING.y + 122);
+    place(world, 'beacon', CLEARING.x + 232, CLEARING.y - 60);
     for (const s of world.state.structures) if (s.type === 'snare') s.hasMeat = true;
     p.hasSpear = true;
     p.hasAxe = true;
-    world.state.inventory = { wood: 11, stone: 8, berry: 4, fiber: 5, mushroom: 3, meat: 2, stew: 2 };
-    world.state.day = 4;
-    world.state.stats.nightsSurvived = 3;
-    world.state.stats.gathered = 16;
-    world.state.stats.built = 8;
+    world.state.inventory = { wood: 11, stone: 8, berry: 4, fiber: 5, mushroom: 3, meat: 2, stew: 2, shard: 3 };
+    p.thirst = 82;
+    p.warmth = 96;
+    world.state.day = 5;
+    world.state.stats.nightsSurvived = 4;
+    world.state.stats.gathered = 21;
+    world.state.stats.built = 9;
     world.state.stats.cooked = 3;
     world.state.stats.snared = 1;
+    world.state.stats.boarsDown = 1;
+    questProgress(world, 3, 8);
     world.state.timeOfDay = 0.04;
     placeRabbit(world, CLEARING.x - 190, CLEARING.y - 90);
     placeRabbit(world, CLEARING.x + 230, CLEARING.y + 150);
-    return { screen: SCREEN_PLAY, best: 3, buildMenuOpen: false };
+    return { screen: SCREEN_PLAY, best: 4, buildMenuOpen: false };
   }
   // cover (the default): the whole game in one morning frame — the camp is
-  // raised around the traveller's pine, so one frame holds work, home and wolf.
+  // raised around the traveller's pine, so one frame holds work, home, the
+  // quest's first errand and the boar that owns the east.
   settle(world, 3);
   midChop(world);
   raiseCamp(world, p.x, p.y);
-  world.state.inventory = { wood: 8, stone: 6, berry: 4, fiber: 3, mushroom: 2, meat: 1, stew: 1 };
+  world.state.inventory = { wood: 8, stone: 6, berry: 4, fiber: 3, mushroom: 2, meat: 1, stew: 1, shard: 1 };
   p.hasSpear = true;
+  p.thirst = 88;
+  p.warmth = 92;
   world.state.stats.gathered = 5;
   world.state.stats.built = 5;
+  world.state.stats.shardsGathered = 1;
   world.state.timeOfDay = 0.17;
   placeWolf(world, p.x + 430, p.y - 190);
   placeRabbit(world, p.x - 210, p.y + 120);
-  placeRabbit(world, p.x + 150, p.y + 190);
+  placeBoar(world, p.x + 330, p.y + 150);
+  questSparkle(world.state.effects, stageRandom, p.x, p.y - 30);
   return { screen: SCREEN_PLAY, best: 0, buildMenuOpen: false };
 }

@@ -1,6 +1,7 @@
 // Mosslight Hollow — the build & craft book: what can be raised or made, what
 // it costs, and what it does once it stands. The world spends from this book;
-// the build menu prints it; the renderer draws what it names.
+// the build menu prints it; the renderer draws what it names. The last entry
+// is the point of the whole game: the beacon that calls the rescue down.
 export const BUILD_BOOK = [
   {
     id: 'campfire', kind: 'structure', label: 'Campfire',
@@ -36,6 +37,11 @@ export const BUILD_BOOK = [
     id: 'snare', kind: 'structure', label: 'Snare trap',
     cost: { wood: 1, fiber: 2 },
     hint: 'catches a wandering rabbit: free meat',
+  },
+  {
+    id: 'beacon', kind: 'structure', label: 'Signal Beacon',
+    cost: { wood: 10, stone: 8, shard: 5 },
+    hint: 'the way out: light it (F) and hold one night — rescue at dawn',
   },
 ];
 
